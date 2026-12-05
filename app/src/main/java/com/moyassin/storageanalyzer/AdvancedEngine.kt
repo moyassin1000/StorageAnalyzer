@@ -146,8 +146,8 @@ class AdvancedEngine(private val ctx:Context) {
         }
         PhotoReview(pairs,infos.filter{it.width<640||it.height<480||it.brightness<35||it.contrast<3},infos.size,skipped)
     }
-    suspend fun compressImages(files:List<StorageFile>,dest:Uri,quality:Int,maxDimension:Int,format:String,progress:(Int)->Unit):Int=withContext(Dispatchers.IO){
-        val dir=folder(dest);var count=0
+    suspend fun compressImages(files:List<StorageFile>,dest:Uri,quality:Int,maxDimension:Int,format:String,progress:(Int)->Unit):Triple<Int,Long,Long> = withContext(Dispatchers.IO){
+        val dir=folder(dest);var count=0;var original=0L;var exported=0L
         for(f in files.filter{it.kind=="Images"}){
             ensureActive();val b=bitmap(f.uri,maxDimension)?:continue
             val scale=minOf(1f,maxDimension.toFloat()/maxOf(b.width,b.height))
@@ -156,8 +156,8 @@ class AdvancedEngine(private val ctx:Context) {
             val ext=when(format){"PNG"->"png";"WEBP"->"webp";else->"jpg"}
             val doc=create(dir,if(ext=="jpg")"image/jpeg" else "image/$ext","${f.name.substringBeforeLast('.')}-${System.currentTimeMillis()}.$ext")
             try{require(output(doc.uri).use{scaled.compress(kind,quality,it)}){"Compression failed"}}catch(e:Throwable){runCatching{doc.delete()};throw e}finally{if(scaled!==b)scaled.recycle();b.recycle()}
-            progress(++count)
-        };record("Image export",count,0);count
+            original+=f.bytes;exported+=doc.length();progress(++count)
+        };record("Image export",count,0);Triple(count,original,exported)
     }
     fun trash():List<TrashEntry> = trashDir.listFiles()?.filter{it.name.endsWith(".json")}?.mapNotNull{f->runCatching{val j=JSONObject(f.readText());TrashEntry(j.getString("id"),j.getString("name"),j.getString("mime"),j.getLong("bytes"),j.getLong("time"))}.getOrNull()}.orEmpty()
     suspend fun trashFiles(files:List<StorageFile>):Int=withContext(Dispatchers.IO){

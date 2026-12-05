@@ -26,6 +26,7 @@ fun AdvancedTools(files:List<StorageFile>,selected:List<StorageFile>,root:Uri?,t
     var busy by remember{mutableStateOf(false)}
     var status by remember{mutableStateOf("")}
     var quality by remember{mutableStateOf(80f)}
+    var bitrate by remember{mutableStateOf("2500")}
     var dimension by remember{mutableStateOf("1280")}
     var format by remember{mutableStateOf("JPEG")}
     var name by remember{mutableStateOf("")}
@@ -111,13 +112,15 @@ fun AdvancedTools(files:List<StorageFile>,selected:List<StorageFile>,root:Uri?,t
                 Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){listOf("JPEG","PNG","WEBP").forEach{f->FilterChip(selected=format==f,onClick={format=f},label={Text(f)})}}
                 OutlinedTextField(value=dimension,onValueChange={dimension=it.filter(Char::isDigit).take(4)},label={Text(tr("Max image dimension / video height","أقصى بُعد للصورة / ارتفاع الفيديو"))},singleLine=true)
                 val size=dimension.toIntOrNull()?.coerceIn(240,3840)?:1280
-                Button(enabled=!busy&&selected.any{it.kind=="Images"},onClick={choose{u->runTask{val n=engine.compressImages(selected,u,quality.toInt(),size,format){i->status=tr("Images: $i","الصور: $i")};onChanged();tr("Saved $n image copies","تم حفظ $n نسخة صور")}}}){Text(tr("Compress images","ضغط الصور"))}
+                OutlinedTextField(value=bitrate,onValueChange={bitrate=it.filter(Char::isDigit).take(5)},label={Text(tr("Video bitrate (kbps)","معدل بت الفيديو (كيلوبت/ثانية)"))},singleLine=true)
+                val bps=(bitrate.toIntOrNull()?:2500).coerceIn(250,50000)*1000
+                Button(enabled=!busy&&selected.any{it.kind=="Images"},onClick={choose{u->runTask{val n=engine.compressImages(selected,u,quality.toInt(),size,format){i->status=tr("Images: $i","الصور: $i")};onChanged();tr("Saved ${n.first} images: ${formatBytes(n.second)} → ${formatBytes(n.third)}","تم حفظ ${n.first} صورة: ${formatBytes(n.second)} ← ${formatBytes(n.third)}")}}}){Text(tr("Compress images","ضغط الصور"))}
                 Button(enabled=!busy&&selected.any{it.kind=="Videos"},onClick={choose{u->runTask{
                     var saved=0L;var original=0L;val videos=selected.filter{it.kind=="Videos"}
                     for((i,f) in videos.withIndex()){
                         val dir=withContext(Dispatchers.IO){engine.folder(u)}
                         val out=withContext(Dispatchers.IO){dir.createFile("video/mp4","${f.name.substringBeforeLast('.')}-${System.currentTimeMillis()}.mp4")?:error("Cannot create file")}
-                        saved+=compressVideo(ctx,f,out.uri,size.coerceAtMost(2160)){p->status=tr("Video ${i+1}/${videos.size}: $p%","فيديو ${i+1}/${videos.size}: $p%")};original+=f.bytes
+                        saved+=compressVideo(ctx,f,out.uri,size.coerceAtMost(2160),bps){p->status=tr("Video ${i+1}/${videos.size}: $p%","فيديو ${i+1}/${videos.size}: $p%")};original+=f.bytes
                     }
                     engine.record("Video export",videos.size,0);onChanged();tr("Original ${formatBytes(original)} → output ${formatBytes(saved)}","الأصلي ${formatBytes(original)} ← الناتج ${formatBytes(saved)}")
                 }}}){Text(tr("Compress videos","ضغط الفيديوهات"))}

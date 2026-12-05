@@ -1,0 +1,19 @@
+name: Store graphics
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  assets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python -m pip install cairosvg
+      - run: |
+          mkdir -p store/output
+          cairosvg store/icon.svg -o store/output/icon-512.png
+          cairosvg store/feature.svg -o store/output/feature-1024x500.png
+      - uses: actions/upload-artifact@v4
+        with:
+          name: StorageAnalyzer-store-graphics
+          path: store/output/*.png

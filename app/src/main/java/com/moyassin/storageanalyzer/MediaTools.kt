@@ -25,7 +25,7 @@ import kotlin.coroutines.resume
 import java.io.File
 
 @androidx.annotation.OptIn(UnstableApi::class)
-suspend fun compressVideo(ctx:Context,source:StorageFile,target:Uri,height:Int,progress:(Int)->Unit):Long = withContext(Dispatchers.Main){
+suspend fun compressVideo(ctx:Context,source:StorageFile,target:Uri,height:Int,bitrate:Int,progress:(Int)->Unit):Long = withContext(Dispatchers.Main){
     val temp=File.createTempFile("compressed-",".mp4",ctx.cacheDir);temp.delete()
     var transformer:Transformer?=null
     var finished=false
@@ -39,7 +39,8 @@ suspend fun compressVideo(ctx:Context,source:StorageFile,target:Uri,height:Int,p
                     }
                     val item=EditedMediaItem.Builder(MediaItem.fromUri(source.uri))
                         .setEffects(Effects(emptyList(),listOf(Presentation.createForHeight(height)))).build()
-                    val t=Transformer.Builder(ctx).setVideoMimeType(MimeTypes.VIDEO_H264).addListener(listener).build()
+                    val encoder=DefaultEncoderFactory.Builder(ctx).setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(bitrate).build()).build()
+                    val t=Transformer.Builder(ctx).setEncoderFactory(encoder).setVideoMimeType(MimeTypes.VIDEO_H264).addListener(listener).build()
                     transformer=t
                     cont.invokeOnCancellation{android.os.Handler(android.os.Looper.getMainLooper()).post{t.cancel()}}
                     try{t.start(item,temp.absolutePath)}catch(e:Exception){if(cont.isActive)cont.resumeWith(Result.failure(e))}

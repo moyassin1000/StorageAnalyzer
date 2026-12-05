@@ -35,9 +35,24 @@ private val chartColors=listOf(Color(0xFF2563EB),Color(0xFF8B5CF6),Color(0xFF22D
     if(top.isEmpty())return
     Text(tr("Folder size map (top 8)","خريطة أحجام المجلدات (أكبر 8)"))
     val total=top.sumOf{it.value.sumOf{f->f.bytes}}
-    Column(verticalArrangement=Arrangement.spacedBy(2.dp)){top.forEachIndexed{i,g->val fraction=g.value.sumOf{it.bytes}.toFloat()/total
-        Surface(color=chartColors[i%chartColors.size],modifier=Modifier.fillMaxWidth().height((28+150*fraction).dp).clickable{onSelect(g.value)}){Row(Modifier.padding(8.dp),verticalAlignment=Alignment.CenterVertically){Text(g.key.substringAfterLast('/'),color=Color.White,maxLines=1,modifier=Modifier.weight(1f));Text(formatBytes(g.value.sumOf{it.bytes}),color=Color.White)}}
-    }}
+    // Slice-and-dice treemap: each rectangle's area is exactly proportional to its bytes.
+    BoxWithConstraints(Modifier.fillMaxWidth().height(240.dp)){
+        val w=maxWidth;val h=maxHeight
+        val entries=top.map{it to it.value.sumOf{f->f.bytes}}
+        var x=0f
+        entries.chunked(2).forEachIndexed{row,pair->
+            val sum=pair.sumOf{it.second};val fraction=sum.toFloat()/total
+            var y=0f
+            pair.forEachIndexed{i,(g,bytes)->
+                val frac=bytes.toFloat()/sum
+                Surface(color=chartColors[(row*2+i)%chartColors.size],modifier=Modifier.offset(x=w*x,y=h*y).width(w*fraction).height(h*frac).clickable{onSelect(g.value)}){
+                    if(fraction>.10f&&frac>.12f)Column(Modifier.padding(5.dp)){Text(g.key.substringAfterLast('/'),color=Color.White,maxLines=1,style=MaterialTheme.typography.labelSmall);Text(formatBytes(bytes),color=Color.White,maxLines=1,style=MaterialTheme.typography.labelSmall)}
+                }
+                y+=frac
+            }
+            x+=fraction
+        }
+    }
 }
 private suspend fun thumbnail(ctx:Context,f:StorageFile):Bitmap?=withContext(Dispatchers.IO){runCatching{
     if(f.kind!="Images")return@runCatching null
