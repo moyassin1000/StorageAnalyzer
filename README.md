@@ -1,4 +1,4 @@
-# Storage Analyzer V1.4 Build 5
+# Storage Analyzer V1.5 Build 6
 Development preview for Android 8+; target SDK 36.
 - Multi-folder SAF scan with duplicate detection across selected folders, identity deduplication, persisted grants and revocation.
 - Optional media overview (MediaStore read permissions) and Android system trash/restore on supported Android 11+ providers with system confirmation.
@@ -11,3 +11,5 @@ Development preview for Android 8+; target SDK 36.
 
 - Language choice: device, Arabic or English; Arabic RTL, translated startup/categories/history/errors/units/date and notifications, Arabic-digit entry, Arabic CSV/PDF report output. Names/paths, MIME and system dialogs may keep their original language.
 - Search history (explicit save and clear), min/max size filters, select filtered results, categorized cleanup suggestions with review.
+
+- Redesigned quick tools dashboard, bilingual help center, icon file rows and dropdown tool navigation. Central AdMob controller for consent, adaptive banner, native, capped interstitial and optional rewarded pause. See ADMOB_SETUP.md. Release ad IDs are build-time environment variables; debug remains test-only.

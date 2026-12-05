@@ -107,7 +107,7 @@ private fun StorageApp() {
     val effectiveDark=when(options.theme){"Dark"->true;"Light"->false;else->isSystemInDarkTheme()}
     val accent=when(options.accent){"Purple"->Purple;"Green"->Color(0xFF059669);"Cyan"->Color(0xFF0891B2);else->Blue}
     val scheme = if(effectiveDark) darkColorScheme(primary=accent,secondary=Cyan) else lightColorScheme(primary=accent,secondary=Purple)
-    MaterialTheme(colorScheme=scheme) {
+    MaterialTheme(colorScheme=scheme,shapes=Shapes(extraSmall=RoundedCornerShape(8.dp),small=RoundedCornerShape(12.dp),medium=RoundedCornerShape(16.dp),large=RoundedCornerShape(20.dp),extraLarge=RoundedCornerShape(28.dp))) {
         CompositionLocalProvider(LocalLayoutDirection provides if(arabic) LayoutDirection.Rtl else LayoutDirection.Ltr) {
             if(intro && !options.reducedMotion) Intro(tr) { intro=false } else Home(arabic,effectiveDark,testAds,tr,language,
                 { language=it; setLanguageChoice(ctx,it) },
@@ -122,6 +122,7 @@ private fun StorageApp() {
 private fun Home(arabic:Boolean,dark:Boolean,testAds:Boolean,tr:(String,String)->String,
                  language:String,onLanguage:(String)->Unit,onTheme:(Boolean)->Unit,onAds:(Boolean)->Unit) {
     val ctx = LocalContext.current
+    val ads=rememberAppAds(BuildConfig.ADMOB_LIVE || testAds)
     fun formatBytes(n:Long)=displayBytes(n,arabic)
     val scope = rememberCoroutineScope()
     val scanner = remember { Scanner(ctx) }
@@ -152,6 +153,10 @@ private fun Home(arabic:Boolean,dark:Boolean,testAds:Boolean,tr:(String,String)-
     var deleting by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
     var page by remember { mutableStateOf(0) }
+    var toolMode by remember { mutableStateOf("Review") }
+    var help by remember { mutableStateOf(false) }
+    var advancedBusy by remember { mutableStateOf(false) }
+    fun openTool(mode:String){toolMode=mode;page=5}
     var filter by remember { mutableStateOf("All") }
     var search by remember { mutableStateOf("") }
     fun saveSearch(){val s=search.trim();if(s.isNotBlank()){searchHistory=(listOf(s)+searchHistory.filter{it!=s}).take(8);filePrefs.edit().putString("recent",searchHistory.joinToString("\n")).apply()}}
@@ -193,6 +198,7 @@ private fun Home(arabic:Boolean,dark:Boolean,testAds:Boolean,tr:(String,String)-
     }
     if(manageRoots) AlertDialog(onDismissRequest={manageRoots=false},title={Text(tr("Saved folders","المجلدات المحفوظة"))},text={Column(Modifier.heightIn(max=350.dp).verticalScroll(rememberScrollState())){config.roots.forEach{u->Row(verticalAlignment=Alignment.CenterVertically){Text(Uri.parse(u).lastPathSegment?:u,Modifier.weight(1f));TextButton(onClick={scope.launch{store.removeRoot(u);runCatching{val p=ctx.contentResolver.persistedUriPermissions.firstOrNull{it.uri.toString()==u};if(p!=null){val flags=(if(p.isReadPermission)Intent.FLAG_GRANT_READ_URI_PERMISSION else 0) or (if(p.isWritePermission)Intent.FLAG_GRANT_WRITE_URI_PERMISSION else 0);ctx.contentResolver.releasePersistableUriPermission(p.uri,flags)}};if(root?.toString()==u)root=null;result=null;selection=emptySet()}}){Text(tr("Forget","إزالة"))}}}}},confirmButton={TextButton(onClick={manageRoots=false;pick.launch(null)}){Text(tr("Add folder","إضافة مجلد"))}},dismissButton={TextButton(onClick={manageRoots=false}){Text(tr("Close","إغلاق"))}})
     if(mediaOverview) MediaOverview(tr){mediaOverview=false}
+    if(help)HelpCenter(tr){help=false}
     val files=result?.files.orEmpty()
     val duplicates=result?.duplicates.orEmpty()
     val selectedFiles=files.filter { it.uri in selection }
@@ -224,17 +230,28 @@ private fun Home(arabic:Boolean,dark:Boolean,testAds:Boolean,tr:(String,String)-
                 } finally { deleting=false }
             }
         }) {Text(tr("Delete","حذف"))}},dismissButton={TextButton(onClick={confirm=false}){Text(tr("Cancel","إلغاء"))}})
-    Scaffold(topBar={TopAppBar(title={Column { Text(tr("Storage Analyzer","محلل مساحة التخزين"),fontWeight=FontWeight.Bold); Text("V1.4 • Build 5",style=MaterialTheme.typography.labelSmall) }},
-        actions={IconButton(onClick={root?.let{start(it)}},enabled=root!=null && !busy && !deleting){Icon(Icons.Default.Refresh,tr("Rescan","إعادة الفحص"))}})},
+    Scaffold(topBar={TopAppBar(title={Column { Text(tr("Storage Analyzer","محلل مساحة التخزين"),fontWeight=FontWeight.Bold); Text("V1.5 • Build 6",style=MaterialTheme.typography.labelSmall) }},
+        navigationIcon={if(page==5)IconButton(enabled=!advancedBusy,onClick={page=0}){Icon(Icons.Default.Home,tr("Home","الرئيسية"))}},actions={IconButton(enabled=!advancedBusy&&!busy&&!deleting,onClick={help=true}){Icon(Icons.Default.HelpOutline,tr("Help","المساعدة"))};IconButton(onClick={root?.let{start(it)}},enabled=root!=null && !busy && !deleting && !advancedBusy){Icon(Icons.Default.Refresh,tr("Rescan","إعادة الفحص"))}})},
         bottomBar={
             Column {
-                if(testAds && page in 0..1 && !busy && !deleting) TestBanner()
-                NavigationBar { navNames.forEachIndexed { i,label -> NavigationBarItem(selected=page==i,onClick={page=i},icon={Icon(navIcons[i],null)},label={Text(label,maxLines=1,style=MaterialTheme.typography.labelSmall)}) } }
+                if(page in 1..3&&selectedFiles.isNotEmpty()){
+                    Surface(tonalElevation=4.dp,shadowElevation=3.dp){
+                        Column(Modifier.fillMaxWidth().padding(horizontal=14.dp,vertical=8.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
+                            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text(tr("Selected: ${selectedFiles.size}","المحدد: ${selectedFiles.size}")+" • "+formatBytes(selectedFiles.sumOf{it.bytes}),Modifier.weight(1f),fontWeight=FontWeight.SemiBold);IconButton(onClick={selection=emptySet()},enabled=!deleting){Icon(Icons.Default.Close,tr("Clear selection","إلغاء التحديد"))}}
+                            if(allCopiesSelected)Text(tr("Keep one copy of every duplicate group.","احتفظ بنسخة واحدة من كل مجموعة تكرار."),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.error)
+                            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                                OutlinedButton(onClick={openTool("Files")},enabled=!busy&&!deleting,modifier=Modifier.weight(1f)){Icon(Icons.Default.FolderCopy,null);Spacer(Modifier.width(5.dp));Text(tr("Manage","إدارة"))}
+                                Button(onClick={confirm=true},enabled=canDelete&&!allCopiesSelected,modifier=Modifier.weight(1f),colors=ButtonDefaults.buttonColors(containerColor=MaterialTheme.colorScheme.error,contentColor=MaterialTheme.colorScheme.onError)){Icon(Icons.Default.DeleteOutline,null);Spacer(Modifier.width(5.dp));Text(tr("Review delete","مراجعة الحذف"))}
+                            }
+                        }
+                    }
+                }
+                NavigationBar(containerColor=MaterialTheme.colorScheme.surfaceContainer) { navNames.forEachIndexed { i,label -> NavigationBarItem(selected=page==i,onClick={page=i},enabled=!advancedBusy,icon={Icon(navIcons[i],null)},label={Text(label,maxLines=1,style=MaterialTheme.typography.labelSmall)}) } }
             }
         }) { padding ->
         if(page==5){ Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp)) {
             if(busy || deleting) { Text(tr("Wait for the current operation to complete.","انتظر انتهاء العملية الحالية.")); LinearProgressIndicator(Modifier.fillMaxWidth()) }
-            else AdvancedTools(files,selectedFiles,root,tr,{root?.let{start(it)}},{open(it)},{selection=it;filter="All";search="";extension="";days="";minMb="";maxMb="";page=3})
+            else AdvancedTools(files,selectedFiles,root,tr,{root?.let{start(it)}},{open(it)},{selection=it;filter="All";search="";extension="";days="";minMb="";maxMb="";page=3},toolMode,{toolMode=it},{advancedBusy=it},allCopiesSelected,{page=3;filter="All";search="";extension="";days="";minMb="";maxMb=""})
         } } else LazyColumn(Modifier.fillMaxSize().padding(padding),contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
             if(message.isNotEmpty()) item { Card(Modifier.fillMaxWidth()){Row(Modifier.padding(12.dp),verticalAlignment=Alignment.CenterVertically){Text(message,Modifier.weight(1f));IconButton(onClick={message=""}){Icon(Icons.Default.Close,null)}}} }
             if(busy) item { Card { Column(Modifier.fillMaxWidth().padding(16.dp)){Text(status);val fraction=progress;if(fraction==null)LinearProgressIndicator(Modifier.fillMaxWidth())else LinearProgressIndicator(progress={fraction.coerceIn(0f,1f)},modifier=Modifier.fillMaxWidth());TextButton(onClick={job?.cancel()}){Text(tr("Cancel scan","إيقاف الفحص"))}} } }
@@ -255,11 +272,12 @@ private fun Home(arabic:Boolean,dark:Boolean,testAds:Boolean,tr:(String,String)-
                             }
                         }
                     }
-                    item { Button(onClick={pick.launch(null)},enabled=!busy&&!deleting,modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.FolderOpen,null);Spacer(Modifier.width(8.dp));Text(tr("Choose folder & scan","اختيار مجلد وفحصه"))} }
+                    item { Button(onClick={pick.launch(null)},enabled=!busy&&!deleting,modifier=Modifier.fillMaxWidth().heightIn(min=56.dp),shape=RoundedCornerShape(18.dp)){Icon(Icons.Default.FolderOpen,null);Spacer(Modifier.width(8.dp));Text(tr("Choose folder & scan","اختيار مجلد وفحصه"))} }
                     item { Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){OutlinedButton(onClick={manageRoots=true},enabled=!busy&&!deleting,modifier=Modifier.weight(1f)){Text(tr("Saved folders","المجلدات"))};OutlinedButton(onClick={config.roots.firstOrNull()?.let{start(Uri.parse(it),true)}},enabled=config.roots.isNotEmpty()&&!busy&&!deleting,modifier=Modifier.weight(1f)){Text(tr("Scan all saved","فحص الكل"))}} }
                     item { OutlinedButton(onClick={mediaOverview=true},enabled=!busy&&!deleting,modifier=Modifier.fillMaxWidth()){Text(tr("Device media overview","تحليل وسائط الجهاز"))} }
                     item { snapshots.firstOrNull()?.let{s->Text(tr("Last saved scan: ","آخر فحص محفوظ: ")+displayDate(s.time,arabic)+" • "+s.files+" • "+formatBytes(s.bytes),style=MaterialTheme.typography.bodySmall)} }
-                    item { OutlinedButton(onClick={page=5},modifier=Modifier.fillMaxWidth(),enabled=!busy&&!deleting){Text(tr("Advanced tools • Media • Reports","الأدوات المتقدمة • الوسائط • التقارير"))} }
+                    item { GuidedHome(files,duplicates,result!=null,!busy&&!deleting,if(stats.first>0)(stats.first-stats.second).toFloat()/stats.first else 0f,arabic,tr,{page=1},{page=2},{openTool("Review")},{mediaOverview=true},{page=3},{openTool("Media")},{openTool("Apps")},{openTool("Reports")},{openTool("Trash")},{help=true}) }
+                    if(!busy&&!deleting&&preview==null&&!manageRoots&&!mediaOverview&&!help&&!confirm&&selection.isEmpty())item{ManagedBanner(ads,tr)}
                     item { Text(tr("Device totals above; results below cover selected accessible folders only.","إجمالي الجهاز بالأعلى؛ النتائج تخص المجلدات المختارة المتاحة فقط."),style=MaterialTheme.typography.bodySmall) }
                     item { if(files.isNotEmpty()) CategoryRing(files,tr) }
                     item { Metric(tr("Scanned files","الملفات المفحوصة"),"${files.size}",Icons.Default.Folder) }
@@ -269,7 +287,7 @@ private fun Home(arabic:Boolean,dark:Boolean,testAds:Boolean,tr:(String,String)-
                     if((result?.skipped?:0)>0) item {Text(tr("Unreadable items or hash errors: ${result?.skipped}","عناصر تعذر فحصها: ${result?.skipped}"))}
                 }
                 1 -> {
-                    item { Text(tr("File categories","تصنيف الملفات"),style=MaterialTheme.typography.headlineSmall) }
+                    item { SectionHeading(tr("Storage analysis","تحليل التخزين"),tr("Categories and large files in scanned folders.","الفئات والملفات الكبيرة داخل المجلدات المفحوصة.")) }
                     if(files.isEmpty()) item {Text(tr("Choose and scan a folder first.","اختر مجلدًا وافحصه أولًا."))}
                     val total=files.sumOf{it.bytes}
                     files.groupBy{it.kind}.entries.sortedByDescending{it.value.sumOf{f->f.bytes}}.forEach { (kind,group) ->
@@ -282,10 +300,13 @@ private fun Home(arabic:Boolean,dark:Boolean,testAds:Boolean,tr:(String,String)-
                     item {Text(tr("Largest files","الملفات الأكبر"),style=MaterialTheme.typography.titleLarge)}
                     item { Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){listOf(10L,50L,100L,500L,1024L).forEach{n-> FilterChip(selected=threshold==n,onClick={threshold=n},label={Text(formatBytes(n*1024*1024),style=MaterialTheme.typography.labelSmall)})}} }
                     item { OutlinedTextField(value=customSize,onValueChange={customSize=normalizeDigits(it).filter(Char::isDigit).take(6)},label={Text(tr("Custom minimum MB (optional)","حد أدنى مخصص بالميجابايت"))},singleLine=true,modifier=Modifier.fillMaxWidth()) }
+                    if(result!=null&&!busy&&!deleting&&selection.isEmpty()&&preview==null&&!help&&!confirm){item{ManagedNative(ads,tr)};item{OutlinedButton(onClick={page=0;ads.finishReview()},modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.CheckCircle,null);Spacer(Modifier.width(8.dp));Text(tr("Finish review","إنهاء المراجعة"))}}}
                     items(files.filter{it.bytes>=(customSize.toLongOrNull()?:threshold)*1024*1024},key={"large:"+it.uri}){f-> FileRow(f,arabic,f.uri in selection,{selection=toggle(selection,f.uri)}, {open(f)})}
                 }
                 2 -> {
-                    item {Text(tr("Exact duplicates","الملفات المتطابقة"),style=MaterialTheme.typography.headlineSmall)}
+                    item {SectionHeading(tr("Safe cleanup","التنظيف الآمن"),tr("Review each group before deleting.","راجع كل مجموعة قبل الحذف."))}
+                    item {ToolGrid(listOf(ToolShortcut(tr("Smart review","مراجعة ذكية"),tr("Old and large files","الملفات القديمة والكبيرة"),Icons.Default.CleaningServices,Color(0xFF059669),!busy&&!deleting,{openTool("Review")}),ToolShortcut(tr("Recoverable trash","سلة قابلة للاستعادة"),tr("Restore backups","استعادة النسخ"),Icons.Default.RestoreFromTrash,Color(0xFF64748B),!busy&&!deleting,{openTool("Trash")})))}
+                    item {Text(tr("Exact duplicates","الملفات المتطابقة"),style=MaterialTheme.typography.titleLarge)}
                     item {Text(tr("SHA-256 verified. Keep at least one copy per group.","تم التحقق بـ SHA-256. احتفظ بنسخة واحدة على الأقل."))}
                     if(duplicates.isEmpty()) item {Text(tr("No verified duplicates in the scanned folder.","لا توجد ملفات متطابقة مؤكدة في المجلد."))}
                     if(duplicates.isNotEmpty()) item {OutlinedButton(onClick={selection=duplicates.flatMap{it.drop(1)}.map{it.uri}.toSet()},enabled=!busy&&!deleting){Text(tr("Suggest extra copies","اقتراح النسخ الزائدة"))}}
@@ -307,33 +328,23 @@ private fun Home(arabic:Boolean,dark:Boolean,testAds:Boolean,tr:(String,String)-
                     if(grid) items(filtered.chunked(2),key={g->"grid:"+g.first().uri}){g->Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){g.forEach{f->Box(Modifier.weight(1f)){GalleryTile(f,arabic,f.uri in selection,{selection=toggle(selection,f.uri)},{open(f)})}};if(g.size==1)Spacer(Modifier.weight(1f))}} else items(filtered,key={"file:"+it.uri}){f->FileRow(f,arabic,f.uri in selection,{selection=toggle(selection,f.uri)},{open(f)})}
                 }
                 4 -> {
-                    item {Text(tr("Settings","الإعدادات"),style=MaterialTheme.typography.headlineSmall)}
+                    item {SectionHeading(tr("Settings","الإعدادات"),tr("Personalize and control the application.","خصص التطبيق وتحكم في إمكانياته."))}
                     item { Column { Text(tr("App language","لغة التطبيق"),style=MaterialTheme.typography.titleMedium);Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){listOf("system" to tr("Device language","لغة الجهاز"),"ar" to "العربية","en" to "English").forEach{(k,v)->FilterChip(selected=language==k,onClick={onLanguage(k)},label={Text(v)})}} } }
                     item {Setting(tr("Dark mode","الوضع الليلي"),dark,onTheme)}
                     item { EnhancedSettings(config,tr,store) }
                     item { SnapshotHistory(snapshots,tr){scope.launch{ScanDatabase.get(ctx).snapshots().clear()}} }
                     item { Setting(tr("Daily storage reminder","تذكير يومي بالمساحة"),reminder){enabled->reminder=enabled;ctx.getSharedPreferences("settings",0).edit().putBoolean("reminder",enabled).apply();scheduleReminder(ctx,enabled);if(enabled&&android.os.Build.VERSION.SDK_INT>=33)notifyPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)} }
-                    item {Setting(tr("AdMob test banner (development only)","إعلان AdMob تجريبي (للتطوير فقط)"),testAds,onAds)}
+                    if(!busy&&!deleting&&!advancedBusy)item { Card(Modifier.fillMaxWidth()){Column(Modifier.padding(16.dp)){AdPreferences(ads,testAds,onAds,tr)}} }
                     item {Text(tr("File scanning and hashing stay on your phone. Only selected folders can be accessed. No account is required. Test ads may use network/device data when enabled.","فحص الملفات يتم على هاتفك فقط. الوصول للمجلدات المختارة فقط. لا يلزم حساب. الإعلانات التجريبية قد تستخدم بيانات الشبكة والجهاز عند تفعيلها."))}
-                    item { if(testAds) AdTestControls(tr) }
                     item { CommercialSettings(tr) }
-                    item { TextButton(onClick={page=5}){Text(tr("Advanced tools","الأدوات المتقدمة"))} }
+                    item { TextButton(onClick={openTool("Review")}){Text(tr("Advanced tools","الأدوات المتقدمة"))} }
+                    item { TextButton(onClick={help=true}){Icon(Icons.Default.HelpOutline,null);Spacer(Modifier.width(8.dp));Text(tr("Help center","مركز المساعدة"))} }
                     item { TextButton(onClick={try{ctx.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("market://details?id="+ctx.packageName)))}catch(_:Exception){message=tr("Listing not published yet","لم يُنشر التطبيق بعد")}}){Text(tr("Rate app","تقييم التطبيق"))} }
                     item { TextButton(onClick={ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,"Storage Analyzer"),tr("Share app","مشاركة التطبيق")))}){Text(tr("Share app","مشاركة التطبيق"))} }
-                    item {Text(tr("Storage Analyzer V1.4 Build 5","محلل مساحة التخزين • الإصدار 1.4 (5)"),style=MaterialTheme.typography.labelLarge)}
+                    item {Text(tr("Storage Analyzer V1.5 Build 6","محلل مساحة التخزين • الإصدار 1.5 (6)"),style=MaterialTheme.typography.labelLarge)}
                 }
             }
-            if(page in 1..3 && selection.isNotEmpty()) item {
-                Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(12.dp)){
-                    Text(tr("Selected: ${selectedFiles.size} • ${formatBytes(selectedFiles.sumOf{it.bytes})}","المحدد: ${selectedFiles.size} • ${formatBytes(selectedFiles.sumOf{it.bytes})}"))
-                    if(allCopiesSelected) Text(tr("Keep one copy of every duplicate group.","احتفظ بنسخة من كل مجموعة تكرار."),color=MaterialTheme.colorScheme.error)
-                    TextButton(onClick={page=5},enabled=!busy&&!deleting){Text(tr("File tools / recoverable trash","أدوات الملفات / سلة قابلة للاستعادة"))}
-                    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                        Button(onClick={confirm=true},enabled=canDelete&&!allCopiesSelected){Text(tr("Review deletion","مراجعة الحذف"))}
-                        TextButton(onClick={selection=emptySet()}){Text(tr("Clear","إلغاء التحديد"))}
-                    }
-                } }
-            }
+
         }
     }
 }
@@ -349,17 +360,13 @@ private fun kindLabel(kind:String,tr:(String,String)->String)=when(kind){
 @Composable private fun FileRow(f:StorageFile,arabic:Boolean,checked:Boolean,onCheck:()->Unit,onOpen:()->Unit){
     Card(Modifier.fillMaxWidth()){Row(Modifier.padding(8.dp),verticalAlignment=Alignment.CenterVertically){
         Checkbox(checked=checked,onCheckedChange={onCheck()})
-        Column(Modifier.weight(1f).clickable(onClick=onOpen)){Text(f.name,fontWeight=FontWeight.Medium);Text(f.path,style=MaterialTheme.typography.bodySmall,maxLines=2);Text(displayBytes(f.bytes,arabic),style=MaterialTheme.typography.labelMedium)}
+        val symbol=when(f.kind){"Images"->Icons.Default.Image;"Videos"->Icons.Default.VideoFile;"Audio"->Icons.Default.AudioFile;"Archives"->Icons.Default.FolderZip;"APK"->Icons.Default.Android;"Documents"->Icons.Default.Description;else->Icons.Default.InsertDriveFile}
+        Box(Modifier.size(42.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.secondaryContainer),contentAlignment=Alignment.Center){Icon(symbol,null,tint=MaterialTheme.colorScheme.onSecondaryContainer)}
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f).clickable(onClick=onOpen)){Text(f.name,fontWeight=FontWeight.SemiBold,maxLines=2);Text(f.path,style=MaterialTheme.typography.bodySmall,maxLines=2,color=MaterialTheme.colorScheme.onSurfaceVariant);Text(displayBytes(f.bytes,arabic),style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.primary)}
         IconButton(onClick=onOpen){Icon(Icons.Default.OpenInNew,if(arabic)"فتح" else "Open")}
     }}
 }
 @Composable private fun Setting(label:String,value:Boolean,onChange:(Boolean)->Unit){
     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text(label,Modifier.weight(1f));Switch(checked=value,onCheckedChange=onChange)}
-}
-@Composable private fun TestBanner(){
-    val ctx=LocalContext.current
-    val view=remember { AdView(ctx).apply { setAdSize(AdSize.BANNER);adUnitId="ca-app-pub-3940256099942544/6300978111" } }
-    LaunchedEffect(view) { MobileAds.initialize(ctx) {};view.loadAd(AdRequest.Builder().build()) }
-    DisposableEffect(view){onDispose{view.destroy()}}
-    Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center){AndroidView(factory={view})}
 }

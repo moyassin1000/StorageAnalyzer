@@ -32,14 +32,6 @@ import com.google.android.ump.*
                 }
             })
         }){Text(tr("Check Play Billing catalogue","فحص كتالوج Play Billing"))}
-        OutlinedButton(onClick={
-            val a=ctx as? Activity?:return@OutlinedButton
-            val consent=UserMessagingPlatform.getConsentInformation(a)
-            consent.requestConsentInfoUpdate(a,ConsentRequestParameters.Builder().build(),{
-                UserMessagingPlatform.loadAndShowConsentFormIfRequired(a){error->info=if(error!=null)tr("Consent unavailable","تعذر تحديث الموافقة") else tr("Consent status refreshed","تم تحديث حالة الموافقة")}
-            },{error->info=tr("Consent unavailable","تعذر تحديث الموافقة")})
-        }){Text(tr("Refresh ad privacy consent","تحديث موافقة خصوصية الإعلانات"))}
-        OutlinedButton(onClick={val a=ctx as? Activity?:return@OutlinedButton;UserMessagingPlatform.showPrivacyOptionsForm(a){error->info=if(error!=null)tr("Consent unavailable","تعذر تحديث الموافقة") else tr("Privacy options closed","تم إغلاق خيارات الخصوصية")}}){Text(tr("Ad privacy options","خيارات خصوصية الإعلانات"))}
         if(info.isNotBlank())Text(info)
     }
 }

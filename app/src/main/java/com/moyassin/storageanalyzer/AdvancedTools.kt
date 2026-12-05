@@ -19,12 +19,13 @@ import kotlinx.coroutines.*
 import androidx.documentfile.provider.DocumentFile
 
 @Composable
-fun AdvancedTools(files:List<StorageFile>,selected:List<StorageFile>,root:Uri?,tr:(String,String)->String,onChanged:()->Unit,onPreview:(StorageFile)->Unit,onSelect:(Set<Uri>)->Unit){
+fun AdvancedTools(files:List<StorageFile>,selected:List<StorageFile>,root:Uri?,tr:(String,String)->String,onChanged:()->Unit,onPreview:(StorageFile)->Unit,onSelect:(Set<Uri>)->Unit,mode:String,onMode:(String)->Unit,onBusy:(Boolean)->Unit,allCopiesSelected:Boolean,onPickFiles:()->Unit){
     val ctx=LocalContext.current;val ar=tr("en","ar")=="ar";val engine=remember{AdvancedEngine(ctx)};val scope=rememberCoroutineScope()
     fun formatBytes(n:Long)=displayBytes(n,ar)
-    var mode by remember{mutableStateOf("Review")}
     var job by remember{mutableStateOf<Job?>(null)}
     var busy by remember{mutableStateOf(false)}
+    LaunchedEffect(busy){onBusy(busy)}
+    DisposableEffect(Unit){onDispose{onBusy(false)}}
     var status by remember{mutableStateOf("")}
     var quality by remember{mutableStateOf(80f)}
     var bitrate by remember{mutableStateOf("2500")}
@@ -60,11 +61,9 @@ fun AdvancedTools(files:List<StorageFile>,selected:List<StorageFile>,root:Uri?,t
     val pdf=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")){u->if(u!=null)runTask{engine.report(u,files,true,ar);tr("PDF saved","تم حفظ PDF")}}
     if(confirmAction!=null) AlertDialog(onDismissRequest={confirmAction=null},title={Text(tr("Confirm action","تأكيد العملية"))},text={Text(confirmText)},confirmButton={TextButton(onClick={val a=confirmAction;confirmAction=null;a?.invoke()}){Text(tr("Confirm","تأكيد"))}},dismissButton={TextButton(onClick={confirmAction=null}){Text(tr("Cancel","إلغاء"))}})
     Column(verticalArrangement=Arrangement.spacedBy(10.dp)){
-        Text(tr("Advanced tools","الأدوات المتقدمة"),style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)
+        SectionHeading(tr("Advanced tools","الأدوات المتقدمة"),tr("Choose a tool from the menu.","اختر الأداة المناسبة من القائمة."))
         Text(tr("Selected files: ${selected.size}","الملفات المحددة: ${selected.size}")+" • "+formatBytes(selected.sumOf{it.bytes}))
-        Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
-            listOf("Review" to tr("Smart review","مراجعة ذكية"),"Folders" to tr("Folders","المجلدات"),"Files" to tr("File tools","أدوات الملفات"),"Media" to tr("Compress","الضغط"),"Apps" to tr("Apps","التطبيقات"),"Trash" to tr("Trash","المحذوفات"),"Reports" to tr("Reports","التقارير")).forEach{(id,label)->FilterChip(selected=mode==id,onClick={mode=id},label={Text(label)})}
-        }
+        if(!busy){ToolMenu(mode,tr,onMode);if(mode in listOf("Files","Media","Trash"))OutlinedButton(onClick=onPickFiles,modifier=Modifier.fillMaxWidth()){Text(if(selected.isEmpty())tr("Choose files first","اختر الملفات أولًا")else tr("Change selected files","تغيير الملفات المحددة"))}} else Text(tr("Operation in progress","عملية قيد التنفيذ"))
         if(status.isNotBlank())Text(status,style=MaterialTheme.typography.bodyMedium)
         if(busy){LinearProgressIndicator(Modifier.fillMaxWidth());TextButton(onClick={job?.cancel()}){Text(tr("Cancel task","إلغاء العملية"))}}
         when(mode){
@@ -140,8 +139,9 @@ fun AdvancedTools(files:List<StorageFile>,selected:List<StorageFile>,root:Uri?,t
                 }}}
             }
             "Trash"->{
+                if(allCopiesSelected)Text(tr("Keep at least one duplicate outside the selection.","احتفظ بنسخة واحدة من المتطابقات خارج التحديد."),color=MaterialTheme.colorScheme.error)
                 Text(tr("Recoverable private backups still use storage. Uninstalling this app removes them. Permanently delete only after reviewing.","النسخ القابلة للاستعادة تستهلك مساحة. إزالة التطبيق تحذفها. الحذف النهائي بعد المراجعة فقط."))
-                Button(enabled=!busy&&selected.isNotEmpty(),onClick={confirm(tr("Back up and remove the selected originals? Ensure at least one important copy remains outside the trash.","حفظ نسخة احتياطية وإزالة الملفات الأصلية المحددة؟ تأكد من وجود نسخة مهمة خارج السلة.")){runTask{val n=engine.trashFiles(selected);onChanged();tr("Moved $n to private trash","تم نقل $n إلى السلة")}}}){Text(tr("Move selected to recoverable trash","نقل المحدد إلى سلة قابلة للاستعادة"))}
+                Button(enabled=!busy&&selected.isNotEmpty()&&!allCopiesSelected,onClick={confirm(tr("Back up and remove the selected originals? Ensure at least one important copy remains outside the trash.","حفظ نسخة احتياطية وإزالة الملفات الأصلية المحددة؟ تأكد من وجود نسخة مهمة خارج السلة.")){runTask{val n=engine.trashFiles(selected);onChanged();tr("Moved $n to private trash","تم نقل $n إلى السلة")}}}){Text(tr("Move selected to recoverable trash","نقل المحدد إلى سلة قابلة للاستعادة"))}
                 trash.forEach{e->Card(Modifier.fillMaxWidth()){Column(Modifier.padding(10.dp)){
                     Text(e.name);Text(formatBytes(e.bytes))
                     Row{TextButton(enabled=!busy,onClick={choose{u->runTask{engine.restore(e,u);onChanged();tr("Restored","تمت الاستعادة")}}}){Text(tr("Restore","استعادة"))};TextButton(enabled=!busy,onClick={confirm(tr("Permanently delete this backup?","حذف هذه النسخة نهائيًا؟")){runTask{withContext(Dispatchers.IO){engine.purge(e)};tr("Backup deleted","تم حذف النسخة")}}}){Text(tr("Delete forever","حذف نهائي"))}}
