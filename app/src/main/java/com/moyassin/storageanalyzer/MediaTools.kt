@@ -34,8 +34,8 @@ suspend fun compressVideo(ctx:Context,source:StorageFile,target:Uri,height:Int,p
             val task=async {
                 suspendCancellableCoroutine<Unit>{cont->
                     val listener=object:Transformer.Listener{
-                        override fun onCompleted(composition:Composition,exportResult:ExportResult){if(cont.isActive)cont.resume(Unit)}
-                        override fun onError(composition:Composition,exportResult:ExportResult,exportException:ExportException){if(cont.isActive)cont.resumeWith(Result.failure(exportException))}
+                        override fun onCompleted(composition:androidx.media3.transformer.Composition,exportResult:ExportResult){if(cont.isActive)cont.resume(Unit)}
+                        override fun onError(composition:androidx.media3.transformer.Composition,exportResult:ExportResult,exportException:ExportException){if(cont.isActive)cont.resumeWith(Result.failure(exportException))}
                     }
                     val item=EditedMediaItem.Builder(MediaItem.fromUri(source.uri))
                         .setEffects(Effects(emptyList(),listOf(Presentation.createForHeight(height)))).build()
