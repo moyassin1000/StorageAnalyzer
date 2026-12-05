@@ -111,7 +111,13 @@ private fun Home(arabic:Boolean,dark:Boolean,testAds:Boolean,tr:(String,String)-
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val scanner = remember { Scanner(ctx) }
-    var root by remember { mutableStateOf<Uri?>(null) }
+    val engine = remember { AdvancedEngine(ctx) }
+    var preview by remember { mutableStateOf<StorageFile?>(null) }
+    var sort by remember { mutableStateOf("Size") }
+    var customSize by remember { mutableStateOf("") }
+    var reminder by remember { mutableStateOf(ctx.getSharedPreferences("settings",0).getBoolean("reminder",false)) }
+    val notifyPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted -> if(!granted){reminder=false;ctx.getSharedPreferences("settings",0).edit().putBoolean("reminder",false).apply();scheduleReminder(ctx,false)} }
+    var root by remember { mutableStateOf<Uri?>(engine.savedRoot()) }
     var result by remember { mutableStateOf<ScanResult?>(null) }
     var job by remember { mutableStateOf<Job?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -126,6 +132,7 @@ private fun Home(arabic:Boolean,dark:Boolean,testAds:Boolean,tr:(String,String)-
     var stats by remember { mutableStateOf(deviceStats()) }
     var message by remember { mutableStateOf("") }
     fun start(uri:Uri) {
+        if(busy) return
         job?.cancel()
         root=uri; selection=emptySet(); result=null; busy=true; message=""
         status=tr("Scanning…","جاري الفحص…")
@@ -137,6 +144,7 @@ private fun Home(arabic:Boolean,dark:Boolean,testAds:Boolean,tr:(String,String)-
                     }
                 }
                 stats=deviceStats()
+                result?.let { engine.record("Scan",it.files.size,it.files.sumOf{f->f.bytes}) }
             } catch(e:CancellationException) { throw e }
             catch(e:Exception) { message=tr("Cannot access folder. Choose it again.","تعذر الوصول للمجلد. اختره مرة أخرى.") }
             finally { busy=false }
@@ -145,6 +153,7 @@ private fun Home(arabic:Boolean,dark:Boolean,testAds:Boolean,tr:(String,String)-
     val pick=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if(uri!=null) {
             try { ctx.contentResolver.takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION) } catch(_:Exception) {}
+            engine.saveRoot(uri)
             start(uri)
         }
     }
@@ -155,10 +164,12 @@ private fun Home(arabic:Boolean,dark:Boolean,testAds:Boolean,tr:(String,String)-
     val allCopiesSelected=duplicates.any { group -> group.all { it.uri in selection } }
     val navIcons=listOf(Icons.Default.Home,Icons.Default.Analytics,Icons.Default.DeleteSweep,Icons.Default.Folder,Icons.Default.Settings)
     val navNames=listOf(tr("Home","الرئيسية"),tr("Analyze","تحليل"),tr("Cleaner","تنظيف"),tr("Files","الملفات"),tr("Settings","الإعدادات"))
-    fun open(file:StorageFile) {
+    fun externalOpen(file:StorageFile) {
         try { ctx.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(file.uri,file.mime.ifBlank { "*/*" }).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)) }
         catch(e:Exception) { message=tr("No app available to preview this file.","لا يوجد تطبيق مناسب لعرض الملف.") }
     }
+    fun open(file:StorageFile) { preview=file }
+    preview?.let { f->FilePreview(f,tr,{preview=null},{externalOpen(f)}) }
     if(confirm) AlertDialog(onDismissRequest={confirm=false},title={Text(tr("Permanently delete?","حذف نهائي؟"))},
         text={Text(tr("Delete ${selectedFiles.size} files (${formatBytes(selectedFiles.sumOf{it.bytes})})? This may not be reversible.","حذف ${selectedFiles.size} ملف (${formatBytes(selectedFiles.sumOf{it.bytes})})؟ قد لا يمكن الاستعادة."))},
         confirmButton={TextButton(onClick={
@@ -166,16 +177,18 @@ private fun Home(arabic:Boolean,dark:Boolean,testAds:Boolean,tr:(String,String)-
             val snapshot=selectedFiles.toList()
             scope.launch {
                 try {
-                    val deleted=withContext(Dispatchers.IO) {
-                        snapshot.count { file -> try { DocumentsContract.deleteDocument(ctx.contentResolver,file.uri) } catch(_:Exception) { false } }
+                    val removed=withContext(Dispatchers.IO) {
+                        snapshot.filter { file -> try { DocumentsContract.deleteDocument(ctx.contentResolver,file.uri) } catch(_:Exception) { false } }
                     }
+                    val deleted=removed.size
+                    engine.record("Delete",deleted,removed.sumOf{it.bytes})
                     selection=emptySet()
                     root?.let { start(it) }
                     message=tr("Deleted $deleted of ${snapshot.size} files.","تم حذف $deleted من ${snapshot.size} ملف.")
                 } finally { deleting=false }
             }
         }) {Text(tr("Delete","حذف"))}},dismissButton={TextButton(onClick={confirm=false}){Text(tr("Cancel","إلغاء"))}})
-    Scaffold(topBar={TopAppBar(title={Column { Text("Storage Analyzer",fontWeight=FontWeight.Bold); Text("V1.0 • Build 1",style=MaterialTheme.typography.labelSmall) }},
+    Scaffold(topBar={TopAppBar(title={Column { Text("Storage Analyzer",fontWeight=FontWeight.Bold); Text("V1.1 • Build 2",style=MaterialTheme.typography.labelSmall) }},
         actions={IconButton(onClick={root?.let{start(it)}},enabled=root!=null && !busy && !deleting){Icon(Icons.Default.Refresh,tr("Rescan","إعادة الفحص"))}})},
         bottomBar={
             Column {
@@ -185,7 +198,7 @@ private fun Home(arabic:Boolean,dark:Boolean,testAds:Boolean,tr:(String,String)-
         }) { padding ->
         LazyColumn(Modifier.fillMaxSize().padding(padding),contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
             if(message.isNotEmpty()) item { Card(Modifier.fillMaxWidth()){Row(Modifier.padding(12.dp),verticalAlignment=Alignment.CenterVertically){Text(message,Modifier.weight(1f));IconButton(onClick={message=""}){Icon(Icons.Default.Close,null)}}} }
-            if(busy) item { Card { Column(Modifier.fillMaxWidth().padding(16.dp)){Text(status);LinearProgressIndicator(Modifier.fillMaxWidth());TextButton(onClick={job?.cancel();busy=false}){Text(tr("Cancel scan","إيقاف الفحص"))}} } }
+            if(busy) item { Card { Column(Modifier.fillMaxWidth().padding(16.dp)){Text(status);LinearProgressIndicator(Modifier.fillMaxWidth());TextButton(onClick={job?.cancel()}){Text(tr("Cancel scan","إيقاف الفحص"))}} } }
             if(deleting) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
             when(page) {
                 0 -> {
@@ -204,6 +217,7 @@ private fun Home(arabic:Boolean,dark:Boolean,testAds:Boolean,tr:(String,String)-
                         }
                     }
                     item { Button(onClick={pick.launch(null)},enabled=!busy&&!deleting,modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.FolderOpen,null);Spacer(Modifier.width(8.dp));Text(tr("Choose folder & scan","اختيار مجلد وفحصه"))} }
+                    item { OutlinedButton(onClick={page=5},modifier=Modifier.fillMaxWidth(),enabled=!busy&&!deleting){Text(tr("Advanced tools • Media • Reports","الأدوات المتقدمة • الوسائط • التقارير"))} }
                     item { Text(tr("Device totals above; results below cover only the chosen folder.","إجمالي الجهاز بالأعلى؛ النتائج تخص المجلد المختار فقط."),style=MaterialTheme.typography.bodySmall) }
                     item { Metric(tr("Scanned files","الملفات المفحوصة"),"${files.size}",Icons.Default.Folder) }
                     item { Metric(tr("Scanned size","الحجم المفحوص"),formatBytes(files.sumOf{it.bytes}),Icons.Default.Storage) }
@@ -224,7 +238,8 @@ private fun Home(arabic:Boolean,dark:Boolean,testAds:Boolean,tr:(String,String)-
                     }
                     item {Text(tr("Largest files","الملفات الأكبر"),style=MaterialTheme.typography.titleLarge)}
                     item { Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){listOf(10L,50L,100L,500L,1024L).forEach{n-> FilterChip(selected=threshold==n,onClick={threshold=n},label={Text(if(n==1024L)"1GB" else "${n}MB",style=MaterialTheme.typography.labelSmall)})}} }
-                    items(files.filter{it.bytes>=threshold*1024*1024},key={"large:"+it.uri}){f-> FileRow(f,f.uri in selection,{selection=toggle(selection,f.uri)}, {open(f)})}
+                    item { OutlinedTextField(value=customSize,onValueChange={customSize=it.filter(Char::isDigit).take(6)},label={Text(tr("Custom minimum MB (optional)","حد أدنى مخصص بالميجابايت"))},singleLine=true,modifier=Modifier.fillMaxWidth()) }
+                    items(files.filter{it.bytes>=(customSize.toLongOrNull()?:threshold)*1024*1024},key={"large:"+it.uri}){f-> FileRow(f,f.uri in selection,{selection=toggle(selection,f.uri)}, {open(f)})}
                 }
                 2 -> {
                     item {Text(tr("Exact duplicates","الملفات المتطابقة"),style=MaterialTheme.typography.headlineSmall)}
@@ -239,7 +254,9 @@ private fun Home(arabic:Boolean,dark:Boolean,testAds:Boolean,tr:(String,String)-
                 3 -> {
                     item {OutlinedTextField(value=search,onValueChange={search=it},label={Text(tr("Search files","البحث عن الملفات"))},leadingIcon={Icon(Icons.Default.Search,null)},modifier=Modifier.fillMaxWidth(),singleLine=true)}
                     item {TextButton(onClick={filter="All"}){Text(tr("Filter: ","التصنيف: ")+kindLabel(filter,tr)+tr(" • Reset"," • إلغاء"))}}
-                    items(files.filter{(filter=="All"||it.kind==filter)&&(it.name.contains(search,true)||it.path.contains(search,true))},key={"file:"+it.uri}){f->FileRow(f,f.uri in selection,{selection=toggle(selection,f.uri)},{open(f)})}
+                    item { Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){listOf("Size" to tr("Size","الحجم"),"Name" to tr("Name","الاسم"),"Date" to tr("Date","التاريخ")).forEach{(k,v)->FilterChip(selected=sort==k,onClick={sort=k},label={Text(v)})}} }
+                    val filtered=files.filter{(filter=="All"||it.kind==filter)&&(it.name.contains(search,true)||it.path.contains(search,true))}.let{when(sort){"Name"->it.sortedBy{f->f.name.lowercase()};"Date"->it.sortedByDescending{f->f.modified};else->it.sortedByDescending{f->f.bytes}}}
+                    items(filtered,key={"file:"+it.uri}){f->FileRow(f,f.uri in selection,{selection=toggle(selection,f.uri)},{open(f)})}
                 }
                 4 -> {
                     item {Text(tr("Settings","الإعدادات"),style=MaterialTheme.typography.headlineSmall)}
@@ -247,13 +264,17 @@ private fun Home(arabic:Boolean,dark:Boolean,testAds:Boolean,tr:(String,String)-
                     item {Setting(tr("Dark mode","الوضع الليلي"),dark,onTheme)}
                     item {Setting(tr("AdMob test banner (development only)","إعلان AdMob تجريبي (للتطوير فقط)"),testAds,onAds)}
                     item {Text(tr("File scanning and hashing stay on your phone. Only selected folders can be accessed. No account is required. Test ads may use network/device data when enabled.","فحص الملفات يتم على هاتفك فقط. الوصول للمجلدات المختارة فقط. لا يلزم حساب. الإعلانات التجريبية قد تستخدم بيانات الشبكة والجهاز عند تفعيلها."))}
-                    item {Text("Storage Analyzer V1.0 Build 1",style=MaterialTheme.typography.labelLarge)}
+                    item { if(testAds) AdTestControls(tr) }
+                    item { TextButton(onClick={page=5}){Text(tr("Advanced tools","الأدوات المتقدمة"))} }
+                    item {Text("Storage Analyzer V1.1 Build 2",style=MaterialTheme.typography.labelLarge)}
                 }
+                5 -> { item { AdvancedTools(files,selectedFiles,root,tr,{root?.let{start(it)}},{open(it)},{selection=it;page=3}) } }
             }
             if(page in 1..3 && selection.isNotEmpty()) item {
                 Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(12.dp)){
                     Text(tr("Selected: ${selectedFiles.size} • ${formatBytes(selectedFiles.sumOf{it.bytes})}","المحدد: ${selectedFiles.size} • ${formatBytes(selectedFiles.sumOf{it.bytes})}"))
                     if(allCopiesSelected) Text(tr("Keep one copy of every duplicate group.","احتفظ بنسخة من كل مجموعة تكرار."),color=MaterialTheme.colorScheme.error)
+                    TextButton(onClick={page=5},enabled=!busy&&!deleting){Text(tr("File tools / recoverable trash","أدوات الملفات / سلة قابلة للاستعادة"))}
                     Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
                         Button(onClick={confirm=true},enabled=canDelete&&!allCopiesSelected){Text(tr("Review deletion","مراجعة الحذف"))}
                         TextButton(onClick={selection=emptySet()}){Text(tr("Clear","إلغاء التحديد"))}
