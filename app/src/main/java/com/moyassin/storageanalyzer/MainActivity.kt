@@ -1,0 +1,290 @@
+package com.moyassin.storageanalyzer
+
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import android.os.Environment
+import android.os.StatFs
+import android.provider.DocumentsContract
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import com.google.android.gms.ads.AdRequest
+import com.google.android.gms.ads.AdSize
+import com.google.android.gms.ads.AdView
+import com.google.android.gms.ads.MobileAds
+import kotlinx.coroutines.*
+import kotlin.math.cos
+import kotlin.math.sin
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent { StorageApp() }
+    }
+}
+private val Blue = Color(0xFF2563EB)
+private val Cyan = Color(0xFF22D3EE)
+private val Purple = Color(0xFF8B5CF6)
+
+@Composable
+private fun Intro(onDone: () -> Unit) {
+    val anim = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { anim.animateTo(1f, tween(1900)); onDone() }
+    val icons = listOf(Icons.Default.Folder, Icons.Default.Image, Icons.Default.VideoLibrary, Icons.Default.AudioFile, Icons.Default.Search, Icons.Default.Storage)
+    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF101A38),Color(0xFF24164B)))), contentAlignment=Alignment.Center) {
+        Column(horizontalAlignment=Alignment.CenterHorizontally) {
+            Box(Modifier.size(220.dp),contentAlignment=Alignment.Center) {
+                icons.forEachIndexed { i, image ->
+                    val theta = (i*60 + anim.value*120)*Math.PI/180
+                    val radius = 80f * (1f-anim.value)
+                    Box(Modifier.offset((cos(theta)*radius).dp,(sin(theta)*radius).dp)
+                        .graphicsLayer { rotationZ = (i-3)*12f*(1-anim.value); alpha = (1-anim.value*0.68f) }
+                        .size(66.dp).clip(RoundedCornerShape(18.dp)).background(listOf(Blue,Purple,Cyan)[i%3]),contentAlignment=Alignment.Center) {
+                        Icon(image,null,tint=Color.White,modifier=Modifier.size(32.dp))
+                    }
+                }
+                if(anim.value > .72f) {
+                    Box(Modifier.graphicsLayer { alpha=((anim.value-.72f)/.28f).coerceIn(0f,1f) }.size(82.dp)
+                        .clip(RoundedCornerShape(23.dp)).background(Brush.linearGradient(listOf(Blue,Purple))),contentAlignment=Alignment.Center) {
+                        Icon(Icons.Default.Storage,null,tint=Color.White,modifier=Modifier.size(46.dp))
+                    }
+                }
+            }
+            Text("Storage Analyzer",color=Color.White,style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold)
+            Text("ANALYZE  •  MANAGE  •  CLEAN",color=Cyan,style=MaterialTheme.typography.labelMedium)
+            Spacer(Modifier.height(24.dp))
+            LinearProgressIndicator(progress={anim.value},modifier=Modifier.width(150.dp),color=Cyan,trackColor=Color(0xFF343B60))
+        }
+    }
+}
+
+@Composable
+private fun StorageApp() {
+    val ctx = LocalContext.current
+    val prefs = remember { ctx.getSharedPreferences("settings",0) }
+    var arabic by remember { mutableStateOf(prefs.getBoolean("arabic",false)) }
+    var dark by remember { mutableStateOf(prefs.getBoolean("dark",false)) }
+    var testAds by remember { mutableStateOf(prefs.getBoolean("testAds",false)) }
+    var intro by remember { mutableStateOf(true) }
+    val tr: (String,String)->String = { e,a -> if(arabic) a else e }
+    val scheme = if(dark) darkColorScheme(primary=Cyan,secondary=Purple) else lightColorScheme(primary=Blue,secondary=Purple)
+    MaterialTheme(colorScheme=scheme) {
+        CompositionLocalProvider(LocalLayoutDirection provides if(arabic) LayoutDirection.Rtl else LayoutDirection.Ltr) {
+            if(intro) Intro { intro=false } else Home(arabic,dark,testAds,tr,
+                { arabic=it; prefs.edit().putBoolean("arabic",it).apply() },
+                { dark=it; prefs.edit().putBoolean("dark",it).apply() },
+                { testAds=it; prefs.edit().putBoolean("testAds",it).apply() })
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun Home(arabic:Boolean,dark:Boolean,testAds:Boolean,tr:(String,String)->String,
+                 onLanguage:(Boolean)->Unit,onTheme:(Boolean)->Unit,onAds:(Boolean)->Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val scanner = remember { Scanner(ctx) }
+    var root by remember { mutableStateOf<Uri?>(null) }
+    var result by remember { mutableStateOf<ScanResult?>(null) }
+    var job by remember { mutableStateOf<Job?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf("") }
+    var page by remember { mutableStateOf(0) }
+    var filter by remember { mutableStateOf("All") }
+    var search by remember { mutableStateOf("") }
+    var threshold by remember { mutableStateOf(50L) }
+    var selection by remember { mutableStateOf(setOf<Uri>()) }
+    var confirm by remember { mutableStateOf(false) }
+    var stats by remember { mutableStateOf(deviceStats()) }
+    var message by remember { mutableStateOf("") }
+    fun start(uri:Uri) {
+        job?.cancel()
+        root=uri; selection=emptySet(); result=null; busy=true; message=""
+        status=tr("Scanning…","جاري الفحص…")
+        job=scope.launch {
+            try {
+                result=scanner.scan(uri) { count,phase ->
+                    withContext(Dispatchers.Main) {
+                        status=if(phase=="Scanning") tr("Files scanned: $count","الملفات المفحوصة: $count") else tr("Duplicate checks: $count","فحص التكرار: $count")
+                    }
+                }
+                stats=deviceStats()
+            } catch(e:CancellationException) { throw e }
+            catch(e:Exception) { message=tr("Cannot access folder. Choose it again.","تعذر الوصول للمجلد. اختره مرة أخرى.") }
+            finally { busy=false }
+        }
+    }
+    val pick=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if(uri!=null) {
+            try { ctx.contentResolver.takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION) } catch(_:Exception) {}
+            start(uri)
+        }
+    }
+    val files=result?.files.orEmpty()
+    val duplicates=result?.duplicates.orEmpty()
+    val selectedFiles=files.filter { it.uri in selection }
+    val canDelete=selectedFiles.isNotEmpty() && !busy && !deleting
+    val allCopiesSelected=duplicates.any { group -> group.all { it.uri in selection } }
+    val navIcons=listOf(Icons.Default.Home,Icons.Default.Analytics,Icons.Default.DeleteSweep,Icons.Default.Folder,Icons.Default.Settings)
+    val navNames=listOf(tr("Home","الرئيسية"),tr("Analyze","تحليل"),tr("Cleaner","تنظيف"),tr("Files","الملفات"),tr("Settings","الإعدادات"))
+    fun open(file:StorageFile) {
+        try { ctx.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(file.uri,file.mime.ifBlank { "*/*" }).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)) }
+        catch(e:Exception) { message=tr("No app available to preview this file.","لا يوجد تطبيق مناسب لعرض الملف.") }
+    }
+    if(confirm) AlertDialog(onDismissRequest={confirm=false},title={Text(tr("Permanently delete?","حذف نهائي؟"))},
+        text={Text(tr("Delete ${selectedFiles.size} files (${formatBytes(selectedFiles.sumOf{it.bytes})})? This may not be reversible.","حذف ${selectedFiles.size} ملف (${formatBytes(selectedFiles.sumOf{it.bytes})})؟ قد لا يمكن الاستعادة."))},
+        confirmButton={TextButton(onClick={
+            confirm=false; deleting=true
+            val snapshot=selectedFiles.toList()
+            scope.launch {
+                try {
+                    val deleted=withContext(Dispatchers.IO) {
+                        snapshot.count { file -> try { DocumentsContract.deleteDocument(ctx.contentResolver,file.uri) } catch(_:Exception) { false } }
+                    }
+                    selection=emptySet()
+                    root?.let { start(it) }
+                    message=tr("Deleted $deleted of ${snapshot.size} files.","تم حذف $deleted من ${snapshot.size} ملف.")
+                } finally { deleting=false }
+            }
+        }) {Text(tr("Delete","حذف"))}},dismissButton={TextButton(onClick={confirm=false}){Text(tr("Cancel","إلغاء"))}})
+    Scaffold(topBar={TopAppBar(title={Column { Text("Storage Analyzer",fontWeight=FontWeight.Bold); Text("V1.0 • Build 1",style=MaterialTheme.typography.labelSmall) }},
+        actions={IconButton(onClick={root?.let{start(it)}},enabled=root!=null && !busy && !deleting){Icon(Icons.Default.Refresh,tr("Rescan","إعادة الفحص"))}})},
+        bottomBar={
+            Column {
+                if(testAds) TestBanner()
+                NavigationBar { navNames.forEachIndexed { i,label -> NavigationBarItem(selected=page==i,onClick={page=i},icon={Icon(navIcons[i],null)},label={Text(label,maxLines=1,style=MaterialTheme.typography.labelSmall)}) } }
+            }
+        }) { padding ->
+        LazyColumn(Modifier.fillMaxSize().padding(padding),contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+            if(message.isNotEmpty()) item { Card(Modifier.fillMaxWidth()){Row(Modifier.padding(12.dp),verticalAlignment=Alignment.CenterVertically){Text(message,Modifier.weight(1f));IconButton(onClick={message=""}){Icon(Icons.Default.Close,null)}}} }
+            if(busy) item { Card { Column(Modifier.fillMaxWidth().padding(16.dp)){Text(status);LinearProgressIndicator(Modifier.fillMaxWidth());TextButton(onClick={job?.cancel();busy=false}){Text(tr("Cancel scan","إيقاف الفحص"))}} } }
+            if(deleting) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+            when(page) {
+                0 -> {
+                    item {
+                        Card(colors=CardDefaults.cardColors(containerColor=Color(0xFF172554)),modifier=Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(20.dp)) {
+                                Text(tr("Internal storage","التخزين الداخلي"),color=Color.White,style=MaterialTheme.typography.titleMedium)
+                                val used=(stats.first-stats.second).coerceAtLeast(0)
+                                val pct=if(stats.first>0) used.toFloat()/stats.first else 0f
+                                Text(formatBytes(stats.second),color=Cyan,style=MaterialTheme.typography.headlineLarge,fontWeight=FontWeight.Bold)
+                                Text(tr("free of ${formatBytes(stats.first)}","متاح من ${formatBytes(stats.first)}"),color=Color.White)
+                                Spacer(Modifier.height(12.dp))
+                                LinearProgressIndicator(progress={pct.coerceIn(0f,1f)},modifier=Modifier.fillMaxWidth(),color=Cyan,trackColor=Color(0xFF344567))
+                                Text(tr("Used ${(pct*100).toInt()}%","مستخدم ${(pct*100).toInt()}%"),color=Color.White)
+                            }
+                        }
+                    }
+                    item { Button(onClick={pick.launch(null)},enabled=!busy&&!deleting,modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.FolderOpen,null);Spacer(Modifier.width(8.dp));Text(tr("Choose folder & scan","اختيار مجلد وفحصه"))} }
+                    item { Text(tr("Device totals above; results below cover only the chosen folder.","إجمالي الجهاز بالأعلى؛ النتائج تخص المجلد المختار فقط."),style=MaterialTheme.typography.bodySmall) }
+                    item { Metric(tr("Scanned files","الملفات المفحوصة"),"${files.size}",Icons.Default.Folder) }
+                    item { Metric(tr("Scanned size","الحجم المفحوص"),formatBytes(files.sumOf{it.bytes}),Icons.Default.Storage) }
+                    item { Metric(tr("Duplicate groups","مجموعات التكرار"),"${duplicates.size}",Icons.Default.ContentCopy) }
+                    item { Metric(tr("Potential duplicate savings","مساحة التكرار المحتملة"),formatBytes(duplicates.sumOf { g -> g.drop(1).sumOf{it.bytes} }),Icons.Default.DeleteSweep) }
+                    if((result?.skipped?:0)>0) item {Text(tr("Unreadable items or hash errors: ${result?.skipped}","عناصر تعذر فحصها: ${result?.skipped}"))}
+                }
+                1 -> {
+                    item { Text(tr("File categories","تصنيف الملفات"),style=MaterialTheme.typography.headlineSmall) }
+                    if(files.isEmpty()) item {Text(tr("Choose and scan a folder first.","اختر مجلدًا وافحصه أولًا."))}
+                    val total=files.sumOf{it.bytes}
+                    files.groupBy{it.kind}.entries.sortedByDescending{it.value.sumOf{f->f.bytes}}.forEach { (kind,group) ->
+                        item { Card(Modifier.fillMaxWidth().clickable{filter=kind;page=3}){Column(Modifier.padding(16.dp)){
+                            Text(kindLabel(kind,tr),fontWeight=FontWeight.Bold)
+                            Text("${group.size} • ${formatBytes(group.sumOf{it.bytes})}")
+                            LinearProgressIndicator(progress={if(total>0) group.sumOf{it.bytes}.toFloat()/total else 0f},modifier=Modifier.fillMaxWidth())
+                        }} }
+                    }
+                    item {Text(tr("Largest files","الملفات الأكبر"),style=MaterialTheme.typography.titleLarge)}
+                    item { Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){listOf(10L,50L,100L,500L,1024L).forEach{n-> FilterChip(selected=threshold==n,onClick={threshold=n},label={Text(if(n==1024L)"1GB" else "${n}MB",style=MaterialTheme.typography.labelSmall)})}} }
+                    items(files.filter{it.bytes>=threshold*1024*1024},key={"large:"+it.uri}){f-> FileRow(f,f.uri in selection,{selection=toggle(selection,f.uri)}, {open(f)})}
+                }
+                2 -> {
+                    item {Text(tr("Exact duplicates","الملفات المتطابقة"),style=MaterialTheme.typography.headlineSmall)}
+                    item {Text(tr("SHA-256 verified. Keep at least one copy per group.","تم التحقق بـ SHA-256. احتفظ بنسخة واحدة على الأقل."))}
+                    if(duplicates.isEmpty()) item {Text(tr("No verified duplicates in the scanned folder.","لا توجد ملفات متطابقة مؤكدة في المجلد."))}
+                    if(duplicates.isNotEmpty()) item {OutlinedButton(onClick={selection=duplicates.flatMap{it.drop(1)}.map{it.uri}.toSet()},enabled=!busy&&!deleting){Text(tr("Suggest extra copies","اقتراح النسخ الزائدة"))}}
+                    duplicates.forEachIndexed{i,group ->
+                        item {Text(tr("Group ${i+1} • ${formatBytes(group.first().bytes)} each","مجموعة ${i+1} • ${formatBytes(group.first().bytes)} لكل ملف"),fontWeight=FontWeight.Bold)}
+                        items(group,key={"dup:"+it.uri}){f-> FileRow(f,f.uri in selection,{selection=toggle(selection,f.uri)},{open(f)})}
+                    }
+                }
+                3 -> {
+                    item {OutlinedTextField(value=search,onValueChange={search=it},label={Text(tr("Search files","البحث عن الملفات"))},leadingIcon={Icon(Icons.Default.Search,null)},modifier=Modifier.fillMaxWidth(),singleLine=true)}
+                    item {TextButton(onClick={filter="All"}){Text(tr("Filter: ","التصنيف: ")+kindLabel(filter,tr)+tr(" • Reset"," • إلغاء"))}}
+                    items(files.filter{(filter=="All"||it.kind==filter)&&(it.name.contains(search,true)||it.path.contains(search,true))},key={"file:"+it.uri}){f->FileRow(f,f.uri in selection,{selection=toggle(selection,f.uri)},{open(f)})}
+                }
+                4 -> {
+                    item {Text(tr("Settings","الإعدادات"),style=MaterialTheme.typography.headlineSmall)}
+                    item {Setting(tr("Arabic language","اللغة العربية"),arabic,onLanguage)}
+                    item {Setting(tr("Dark mode","الوضع الليلي"),dark,onTheme)}
+                    item {Setting(tr("AdMob test banner (development only)","إعلان AdMob تجريبي (للتطوير فقط)"),testAds,onAds)}
+                    item {Text(tr("File scanning and hashing stay on your phone. Only selected folders can be accessed. No account is required. Test ads may use network/device data when enabled.","فحص الملفات يتم على هاتفك فقط. الوصول للمجلدات المختارة فقط. لا يلزم حساب. الإعلانات التجريبية قد تستخدم بيانات الشبكة والجهاز عند تفعيلها."))}
+                    item {Text("Storage Analyzer V1.0 Build 1",style=MaterialTheme.typography.labelLarge)}
+                }
+            }
+            if(page in 1..3 && selection.isNotEmpty()) item {
+                Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(12.dp)){
+                    Text(tr("Selected: ${selectedFiles.size} • ${formatBytes(selectedFiles.sumOf{it.bytes})}","المحدد: ${selectedFiles.size} • ${formatBytes(selectedFiles.sumOf{it.bytes})}"))
+                    if(allCopiesSelected) Text(tr("Keep one copy of every duplicate group.","احتفظ بنسخة من كل مجموعة تكرار."),color=MaterialTheme.colorScheme.error)
+                    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                        Button(onClick={confirm=true},enabled=canDelete&&!allCopiesSelected){Text(tr("Review deletion","مراجعة الحذف"))}
+                        TextButton(onClick={selection=emptySet()}){Text(tr("Clear","إلغاء التحديد"))}
+                    }
+                } }
+            }
+        }
+    }
+}
+private fun toggle(selected:Set<Uri>,uri:Uri)=if(uri in selected)selected-uri else selected+uri
+private fun deviceStats():Pair<Long,Long> = try { val s=StatFs(Environment.getDataDirectory().path);s.totalBytes to s.availableBytes } catch(_:Exception){0L to 0L}
+private fun kindLabel(kind:String,tr:(String,String)->String)=when(kind){
+    "Images"->tr("Images","الصور");"Videos"->tr("Videos","الفيديوهات");"Audio"->tr("Audio","الصوتيات");"Documents"->tr("Documents","المستندات");"Archives"->tr("Archives","المضغوطات");"Other"->tr("Other","أخرى");"All"->tr("All","الكل");else->kind
+}
+@Composable private fun Metric(label:String,value:String,icon:androidx.compose.ui.graphics.vector.ImageVector){
+    Card(Modifier.fillMaxWidth()){Row(Modifier.padding(16.dp),verticalAlignment=Alignment.CenterVertically){Icon(icon,null,tint=MaterialTheme.colorScheme.primary);Spacer(Modifier.width(12.dp));Text(label,Modifier.weight(1f));Text(value,fontWeight=FontWeight.Bold)}}
+}
+@Composable private fun FileRow(f:StorageFile,checked:Boolean,onCheck:()->Unit,onOpen:()->Unit){
+    Card(Modifier.fillMaxWidth()){Row(Modifier.padding(8.dp),verticalAlignment=Alignment.CenterVertically){
+        Checkbox(checked=checked,onCheckedChange={onCheck()})
+        Column(Modifier.weight(1f).clickable(onClick=onOpen)){Text(f.name,fontWeight=FontWeight.Medium);Text(f.path,style=MaterialTheme.typography.bodySmall,maxLines=2);Text(formatBytes(f.bytes),style=MaterialTheme.typography.labelMedium)}
+        IconButton(onClick=onOpen){Icon(Icons.Default.OpenInNew,"Open")}
+    }}
+}
+@Composable private fun Setting(label:String,value:Boolean,onChange:(Boolean)->Unit){
+    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text(label,Modifier.weight(1f));Switch(checked=value,onCheckedChange=onChange)}
+}
+@Composable private fun TestBanner(){
+    val ctx=LocalContext.current
+    val view=remember { AdView(ctx).apply { setAdSize(AdSize.BANNER);adUnitId="ca-app-pub-3940256099942544/6300978111" } }
+    LaunchedEffect(view) { MobileAds.initialize(ctx) {};view.loadAd(AdRequest.Builder().build()) }
+    DisposableEffect(view){onDispose{view.destroy()}}
+    Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center){AndroidView(factory={view})}
+}
