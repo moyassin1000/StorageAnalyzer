@@ -24,7 +24,7 @@ import com.google.android.ump.*
             c.startConnection(object:BillingClientStateListener{
                 override fun onBillingServiceDisconnected(){info=tr("Play Billing disconnected","تم قطع اتصال Play Billing")}
                 override fun onBillingSetupFinished(result:BillingResult){
-                    if(result.responseCode!=BillingClient.BillingResponseCode.OK){info=result.debugMessage;return}
+                    if(result.responseCode!=BillingClient.BillingResponseCode.OK){info=tr("Play Billing unavailable","خدمة الدفع غير متاحة");return}
                     val p=QueryProductDetailsParams.Product.newBuilder().setProductId("storage_premium").setProductType(BillingClient.ProductType.INAPP).build()
                     c.queryProductDetailsAsync(QueryProductDetailsParams.newBuilder().setProductList(listOf(p)).build()){r,products->
                         info=if(r.responseCode==BillingClient.BillingResponseCode.OK&&products.productDetailsList.isNotEmpty())tr("Catalogue available; checkout disabled","المنتج متاح؛ الشراء معطل")else tr("No configured premium product","لا يوجد منتج Premium مُعد")
@@ -36,10 +36,10 @@ import com.google.android.ump.*
             val a=ctx as? Activity?:return@OutlinedButton
             val consent=UserMessagingPlatform.getConsentInformation(a)
             consent.requestConsentInfoUpdate(a,ConsentRequestParameters.Builder().build(),{
-                UserMessagingPlatform.loadAndShowConsentFormIfRequired(a){error->info=error?.message?:tr("Consent status refreshed","تم تحديث حالة الموافقة")}
-            },{error->info=error.message})
+                UserMessagingPlatform.loadAndShowConsentFormIfRequired(a){error->info=if(error!=null)tr("Consent unavailable","تعذر تحديث الموافقة") else tr("Consent status refreshed","تم تحديث حالة الموافقة")}
+            },{error->info=tr("Consent unavailable","تعذر تحديث الموافقة")})
         }){Text(tr("Refresh ad privacy consent","تحديث موافقة خصوصية الإعلانات"))}
-        OutlinedButton(onClick={val a=ctx as? Activity?:return@OutlinedButton;UserMessagingPlatform.showPrivacyOptionsForm(a){error->info=error?.message?:tr("Privacy options closed","تم إغلاق خيارات الخصوصية")}}){Text(tr("Ad privacy options","خيارات خصوصية الإعلانات"))}
+        OutlinedButton(onClick={val a=ctx as? Activity?:return@OutlinedButton;UserMessagingPlatform.showPrivacyOptionsForm(a){error->info=if(error!=null)tr("Consent unavailable","تعذر تحديث الموافقة") else tr("Privacy options closed","تم إغلاق خيارات الخصوصية")}}){Text(tr("Ad privacy options","خيارات خصوصية الإعلانات"))}
         if(info.isNotBlank())Text(info)
     }
 }

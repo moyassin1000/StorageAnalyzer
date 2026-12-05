@@ -12,11 +12,11 @@ class StorageReminder(context:Context,params:WorkerParameters):Worker(context,pa
         val low=stat.availableBytes < stat.totalBytes/10
         val nm=ctx.getSystemService(NotificationManager::class.java)
         if(!nm.areNotificationsEnabled())return Result.success()
-        val ar=ctx.getSharedPreferences("settings",0).getBoolean("arabic",false)
-        nm.createNotificationChannel(NotificationChannel("storage","Storage reminders",NotificationManager.IMPORTANCE_DEFAULT))
+        val ar=usesArabic(ctx)
+        nm.createNotificationChannel(NotificationChannel("storage",if(usesArabic(ctx))"تنبيهات التخزين" else "Storage reminders",NotificationManager.IMPORTANCE_DEFAULT))
         val pending=PendingIntent.getActivity(ctx,0,Intent(ctx,MainActivity::class.java),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val title=if(low)if(ar)"مساحة الهاتف منخفضة" else "Low storage" else if(ar)"تذكير بفحص المساحة" else "Storage review reminder"
-        val n=Notification.Builder(ctx,"storage").setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle(title).setContentText((if(ar)"المساحة المتاحة: " else "Available: ")+formatBytes(stat.availableBytes)).setContentIntent(pending).setAutoCancel(true).build()
+        val n=Notification.Builder(ctx,"storage").setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle(title).setContentText((if(ar)"المساحة المتاحة: " else "Available: ")+displayBytes(stat.availableBytes,ar)).setContentIntent(pending).setAutoCancel(true).build()
         try{nm.notify(100,n)}catch(_:SecurityException){}
         return Result.success()
     }

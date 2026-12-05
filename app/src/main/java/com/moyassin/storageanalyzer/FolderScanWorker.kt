@@ -25,7 +25,7 @@ class FolderScanWorker(ctx:Context,params:WorkerParameters):CoroutineWorker(ctx,
             val low=prefs.notifyLow&&stat.availableBytes<stat.totalBytes/10
             val findings=prefs.notifyFindings&&(s.largeFiles>(previous?.largeFiles?:0)||s.duplicateGroups>(previous?.duplicateGroups?:0))
             if(low||findings||prefs.notifyComplete){
-                val ar=ctx.getSharedPreferences("settings",0).getBoolean("arabic",false)
+                val ar=usesArabic(ctx)
                 val title=if(low)if(ar)"مساحة التخزين منخفضة" else "Low storage" else if(ar)"اكتمل فحص المجلدات" else "Folder scan complete"
                 notifyStorage(ctx,101,title,if(ar)"ملفات كبيرة: ${s.largeFiles} • مجموعات متكررة: ${s.duplicateGroups}" else "Large files: ${s.largeFiles} • duplicate groups: ${s.duplicateGroups}")
             };Result.success()
@@ -35,7 +35,7 @@ class FolderScanWorker(ctx:Context,params:WorkerParameters):CoroutineWorker(ctx,
 fun notifyStorage(ctx:Context,id:Int,title:String,body:String){
     val nm=ctx.getSystemService(NotificationManager::class.java)
     if(!nm.areNotificationsEnabled())return
-    nm.createNotificationChannel(NotificationChannel("storage","Storage reminders",NotificationManager.IMPORTANCE_DEFAULT))
+    nm.createNotificationChannel(NotificationChannel("storage",if(usesArabic(ctx))"تنبيهات التخزين" else "Storage reminders",NotificationManager.IMPORTANCE_DEFAULT))
     val pending=PendingIntent.getActivity(ctx,0,Intent(ctx,MainActivity::class.java),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     val n=Notification.Builder(ctx,"storage").setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle(title).setContentText(body).setContentIntent(pending).setAutoCancel(true).build()
     try{nm.notify(id,n)}catch(_:SecurityException){}

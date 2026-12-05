@@ -1,4 +1,4 @@
-# Storage Analyzer V1.3 Build 4
+# Storage Analyzer V1.4 Build 5
 Development preview for Android 8+; target SDK 36.
 - Multi-folder SAF scan with duplicate detection across selected folders, identity deduplication, persisted grants and revocation.
 - Optional media overview (MediaStore read permissions) and Android system trash/restore on supported Android 11+ providers with system confirmation.
@@ -8,3 +8,6 @@ Development preview for Android 8+; target SDK 36.
 - All-files access and unrestricted application visibility deliberately not requested. MediaStore access can be partial. No private app data or system-file analysis. Google Play media permission declaration/review may be required for distribution.
 - Development ads only. Real ad IDs, production consent gate, verified purchases, signing secrets, published privacy URL, Play review and on-device tests remain release gates.
 - Build produces debug APK and unsigned AAB. Run unit tests and verify on actual Android devices before commercial release. 
+
+- Language choice: device, Arabic or English; Arabic RTL, translated startup/categories/history/errors/units/date and notifications, Arabic-digit entry, Arabic CSV/PDF report output. Names/paths, MIME and system dialogs may keep their original language.
+- Search history (explicit save and clear), min/max size filters, select filtered results, categorized cleanup suggestions with review.

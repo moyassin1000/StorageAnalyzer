@@ -32,19 +32,19 @@ import com.google.android.gms.ads.nativead.*
             loading=true
             InterstitialAd.load(ctx,"ca-app-pub-3940256099942544/1033173712",AdRequest.Builder().build(),object:InterstitialAdLoadCallback(){
                 override fun onAdLoaded(ad:InterstitialAd){loading=false;if(active&&ctx is Activity&&!ctx.isFinishing){last=SystemClock.elapsedRealtime();ad.show(ctx)}}
-                override fun onAdFailedToLoad(error:LoadAdError){loading=false;message=error.message}
+                override fun onAdFailedToLoad(error:LoadAdError){loading=false;message=tr("Ad unavailable","الإعلان غير متاح حاليًا")}
             })
         }){Text(tr("Test interstitial","تجربة إعلان ملء الشاشة"))}
         OutlinedButton(enabled=!loading,onClick={
             loading=true
             RewardedAd.load(ctx,"ca-app-pub-3940256099942544/5224354917",AdRequest.Builder().build(),object:RewardedAdLoadCallback(){
                 override fun onAdLoaded(ad:RewardedAd){loading=false;if(active&&ctx is Activity&&!ctx.isFinishing)ad.show(ctx){message=tr("Test reward earned","تم الحصول على مكافأة تجريبية")}}
-                override fun onAdFailedToLoad(error:LoadAdError){loading=false;message=error.message}
+                override fun onAdFailedToLoad(error:LoadAdError){loading=false;message=tr("Ad unavailable","الإعلان غير متاح حاليًا")}
             })
         }){Text(tr("Test rewarded ad","تجربة إعلان المكافأة"))}
         OutlinedButton(enabled=!loading,onClick={
             enabled=!enabled
-            if(enabled){loading=true;AdLoader.Builder(ctx,"ca-app-pub-3940256099942544/2247696110").forNativeAd{ad->loading=false;if(active&&enabled)native=ad else ad.destroy()}.withAdListener(object:AdListener(){override fun onAdFailedToLoad(e:LoadAdError){loading=false;message=e.message}}).build().loadAd(AdRequest.Builder().build())}else native=null
+            if(enabled){loading=true;AdLoader.Builder(ctx,"ca-app-pub-3940256099942544/2247696110").forNativeAd{ad->loading=false;if(active&&enabled)native=ad else ad.destroy()}.withAdListener(object:AdListener(){override fun onAdFailedToLoad(e:LoadAdError){loading=false;message=tr("Ad unavailable","الإعلان غير متاح حاليًا")}}).build().loadAd(AdRequest.Builder().build())}else native=null
         }){Text(tr("Toggle test native ad","عرض أو إخفاء الإعلان المدمج التجريبي"))}
         native?.let{ad->AndroidView(factory={c->
             NativeAdView(c).apply{

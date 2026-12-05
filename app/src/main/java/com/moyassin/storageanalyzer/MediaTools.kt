@@ -81,7 +81,7 @@ suspend fun compressVideo(ctx:Context,source:StorageFile,target:Uri,height:Int,b
         }.getOrDefault(null to "")};bitmap=data.first;info=data.second
     }
     AlertDialog(onDismissRequest=onClose,title={Text(file.name)},text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
-        Text(formatBytes(file.bytes));Text(info);Text(java.util.Date(file.modified).toString());Text(file.path,style=MaterialTheme.typography.bodySmall)
+        Text(displayBytes(file.bytes,tr("en","ar")=="ar"));Text(info);Text(displayDate(file.modified,tr("en","ar")=="ar"));Text(file.path,style=MaterialTheme.typography.bodySmall)
         bitmap?.let{Image(it.asImageBitmap(),contentDescription=file.name,modifier=Modifier.fillMaxWidth().heightIn(max=240.dp))}
         if(file.kind=="Videos")AndroidView(factory={c->VideoView(c).apply{setVideoURI(file.uri);setOnPreparedListener{seekTo(1)};setOnClickListener{if(isPlaying)pause()else start()}}},modifier=Modifier.fillMaxWidth().height(200.dp))
         if(file.kind=="Videos")Text(tr("Tap video to play or pause","اضغط لتشغيل أو إيقاف الفيديو"))

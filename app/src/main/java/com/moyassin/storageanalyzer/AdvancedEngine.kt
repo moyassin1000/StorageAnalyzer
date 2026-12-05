@@ -197,12 +197,27 @@ class AdvancedEngine(private val ctx:Context) {
             }.getOrNull()
         }.sortedByDescending{it.bytes?:-1}
     }
-    suspend fun report(dest:Uri,files:List<StorageFile>,pdf:Boolean)=withContext(Dispatchers.IO){
-        val summaries=files.groupBy{it.kind}.map{(k,v)->Triple(k,v.size,v.sumOf{it.bytes})}
-        if(!pdf)output(dest).bufferedWriter().use{w->w.appendLine("Category,Files,Bytes");summaries.forEach{w.appendLine("${it.first},${it.second},${it.third}")};w.appendLine("History date,Action,Files,Bytes");history().forEach{w.appendLine("${it.time},${it.kind},${it.files},${it.bytes}")}}
-        else {val doc=PdfDocument();try{
-            val lines=listOf("Storage Analyzer - local scan report","Generated: "+java.util.Date(),"Scanned files: ${files.size}","Scanned size: ${formatBytes(files.sumOf{it.bytes})}")+summaries.map{"${it.first}: ${it.second} files - ${formatBytes(it.third)}"}+listOf("Recent activity")+history().take(30).map{"${java.util.Date(it.time)}  ${it.kind}: ${it.files}"}
-            lines.chunked(34).forEachIndexed{i,chunk->val page=doc.startPage(PdfDocument.PageInfo.Builder(595,842,i+1).create());val paint=Paint().apply{textSize=13f;isAntiAlias=true};chunk.forEachIndexed{n,line->page.canvas.drawText(line.take(85),30f,45f+n*22,paint)};doc.finishPage(page)}
+    suspend fun report(dest:Uri,files:List<StorageFile>,pdf:Boolean,ar:Boolean=false)=withContext(Dispatchers.IO){
+        val summaries=files.groupBy{it.kind}.map{(k,v)->Triple(translatedCategory(k,ar),v.size,v.sumOf{it.bytes})}
+        fun tr(e:String,a:String)=if(ar)a else e
+        if(!pdf)output(dest).bufferedWriter(Charsets.UTF_8).use{w->
+            if(ar)w.write("\uFEFF")
+            w.appendLine(tr("Category,Files,Bytes","الفئة,عدد الملفات,الحجم بالبايت"))
+            summaries.forEach{w.appendLine("${it.first},${it.second},${it.third}")}
+            w.appendLine(tr("History date,Action,Files,Bytes","تاريخ النشاط,العملية,عدد الملفات,الحجم بالبايت"))
+            history().forEach{w.appendLine("${it.time},${translatedAction(it.kind,ar)},${it.files},${it.bytes}")}
+        }else {val doc=PdfDocument();try{
+            val lines=listOf(tr("Storage Analyzer - local scan report","محلل مساحة التخزين - تقرير الفحص المحلي"),tr("Generated: ","تاريخ التقرير: ")+displayDate(System.currentTimeMillis(),ar),tr("Scanned files: ${files.size}","عدد الملفات المفحوصة: ${files.size}"),tr("Scanned size: ","الحجم المفحوص: ")+displayBytes(files.sumOf{it.bytes},ar))+summaries.map{"${it.first}: ${it.second} "+tr("files","ملف")+" - "+displayBytes(it.third,ar)}+listOf(tr("Recent activity","النشاط الأخير"))+history().take(30).map{displayDate(it.time,ar)+"  "+translatedAction(it.kind,ar)+": ${it.files}"}
+            lines.chunked(23).forEachIndexed{i,chunk->
+                val page=doc.startPage(PdfDocument.PageInfo.Builder(595,842,i+1).create())
+                val paint=android.text.TextPaint(Paint.ANTI_ALIAS_FLAG).apply{textSize=14f;color=android.graphics.Color.BLACK}
+                var y=36f
+                chunk.forEach{line->
+                    val layout=android.text.StaticLayout.Builder.obtain(line,0,line.length,paint,523).setAlignment(android.text.Layout.Alignment.ALIGN_NORMAL).setTextDirection(if(ar)android.text.TextDirectionHeuristics.RTL else android.text.TextDirectionHeuristics.LTR).build()
+                    page.canvas.save();page.canvas.translate(36f,y);layout.draw(page.canvas);page.canvas.restore();y+=layout.height+10
+                }
+                doc.finishPage(page)
+            }
             output(dest).use{doc.writeTo(it)}
         }finally{doc.close()}}
     }

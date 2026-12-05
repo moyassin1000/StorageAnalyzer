@@ -20,7 +20,8 @@ import androidx.documentfile.provider.DocumentFile
 
 @Composable
 fun AdvancedTools(files:List<StorageFile>,selected:List<StorageFile>,root:Uri?,tr:(String,String)->String,onChanged:()->Unit,onPreview:(StorageFile)->Unit,onSelect:(Set<Uri>)->Unit){
-    val ctx=LocalContext.current;val engine=remember{AdvancedEngine(ctx)};val scope=rememberCoroutineScope()
+    val ctx=LocalContext.current;val ar=tr("en","ar")=="ar";val engine=remember{AdvancedEngine(ctx)};val scope=rememberCoroutineScope()
+    fun formatBytes(n:Long)=displayBytes(n,ar)
     var mode by remember{mutableStateOf("Review")}
     var job by remember{mutableStateOf<Job?>(null)}
     var busy by remember{mutableStateOf(false)}
@@ -46,7 +47,7 @@ fun AdvancedTools(files:List<StorageFile>,selected:List<StorageFile>,root:Uri?,t
         busy=true;status=tr("Working…","جاري التنفيذ…")
         job=scope.launch{
             try{status=action()}catch(e:CancellationException){status=tr("Cancelled. Completed operations are retained.","تم الإلغاء. العمليات المكتملة محفوظة.");throw e}
-            catch(e:Exception){status=tr("Operation stopped: ","توقفت العملية: ")+(e.message?:"")}
+            catch(e:Exception){status=tr("Operation stopped: ","توقفت العملية: ")+localizedError(e,ar)}
             finally{busy=false;refresh()}
         }
     }
@@ -55,12 +56,12 @@ fun AdvancedTools(files:List<StorageFile>,selected:List<StorageFile>,root:Uri?,t
         val action=pendingDest;pendingDest=null;if(uri!=null)action?.invoke(uri)
     }
     fun choose(action:(Uri)->Unit){pendingDest=action;destination.launch(null)}
-    val csv=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")){u->if(u!=null)runTask{engine.report(u,files,false);tr("CSV saved","تم حفظ CSV")}}
-    val pdf=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")){u->if(u!=null)runTask{engine.report(u,files,true);tr("PDF saved","تم حفظ PDF")}}
+    val csv=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")){u->if(u!=null)runTask{engine.report(u,files,false,ar);tr("CSV saved","تم حفظ CSV")}}
+    val pdf=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")){u->if(u!=null)runTask{engine.report(u,files,true,ar);tr("PDF saved","تم حفظ PDF")}}
     if(confirmAction!=null) AlertDialog(onDismissRequest={confirmAction=null},title={Text(tr("Confirm action","تأكيد العملية"))},text={Text(confirmText)},confirmButton={TextButton(onClick={val a=confirmAction;confirmAction=null;a?.invoke()}){Text(tr("Confirm","تأكيد"))}},dismissButton={TextButton(onClick={confirmAction=null}){Text(tr("Cancel","إلغاء"))}})
     Column(verticalArrangement=Arrangement.spacedBy(10.dp)){
         Text(tr("Advanced tools","الأدوات المتقدمة"),style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)
-        Text(tr("Selected files: ${selected.size}","الملفات المحددة: ${selected.size}"))
+        Text(tr("Selected files: ${selected.size}","الملفات المحددة: ${selected.size}")+" • "+formatBytes(selected.sumOf{it.bytes}))
         Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
             listOf("Review" to tr("Smart review","مراجعة ذكية"),"Folders" to tr("Folders","المجلدات"),"Files" to tr("File tools","أدوات الملفات"),"Media" to tr("Compress","الضغط"),"Apps" to tr("Apps","التطبيقات"),"Trash" to tr("Trash","المحذوفات"),"Reports" to tr("Reports","التقارير")).forEach{(id,label)->FilterChip(selected=mode==id,onClick={mode=id},label={Text(label)})}
         }
@@ -76,8 +77,9 @@ fun AdvancedTools(files:List<StorageFile>,selected:List<StorageFile>,root:Uri?,t
                     Text(tr("Quality suggestions: ${r.lowQuality.size}","اقتراحات الجودة: ${r.lowQuality.size}"))
                     r.lowQuality.take(30).forEach{p->TextButton(onClick={onPreview(p.file)}){Text("${p.file.name} • ${p.width} × ${p.height}")}}
                 }
-                val old=files.filter{it.modified>0&&it.modified<System.currentTimeMillis()-90L*86400000}
-                val candidates=files.filter{f->f.kind=="APK"||f.name.endsWith(".tmp",true)||f.name.endsWith(".part",true)||(f in old&&(f.path.contains("Download",true)||f.path.contains("Screenshot",true)))}
+                val groups=cleanupSuggestions(files,System.currentTimeMillis())
+                val candidates=groups.flatMap{it.files}.distinctBy{it.uri}
+                groups.forEach{g->Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){Text(if(ar)g.arabic else g.english,fontWeight=FontWeight.Bold);Text("${g.files.size} • ${formatBytes(g.files.sumOf{it.bytes})}");TextButton(enabled=g.files.isNotEmpty()&&!busy,onClick={onSelect(g.files.map{it.uri}.toSet())}){Text(tr("Review this category","مراجعة هذه الفئة"))}}}}
                 Text(tr("Potential cleanup: ${candidates.size} • ${formatBytes(candidates.sumOf{it.bytes})}","تنظيف مقترح: ${candidates.size} • ${formatBytes(candidates.sumOf{it.bytes})}"))
                 Text(tr("Review carefully. Old downloads and installers may still be important.","راجع بعناية؛ التنزيلات القديمة قد تكون مهمة."))
                 OutlinedButton(enabled=candidates.isNotEmpty(),onClick={onSelect(candidates.map{it.uri}.toSet())}){Text(tr("Review suggested files","مراجعة الملفات المقترحة"))}
@@ -91,7 +93,7 @@ fun AdvancedTools(files:List<StorageFile>,selected:List<StorageFile>,root:Uri?,t
                     LinearProgressIndicator(progress={if(total>0)g.sumOf{it.bytes}.toFloat()/total else 0f},modifier=Modifier.fillMaxWidth())
                     TextButton(onClick={onSelect(g.map{it.uri}.toSet())}){Text(tr("Select folder files","تحديد ملفات المجلد"))}
                 }}}
-                listOf("WhatsApp","Telegram","Screenshots","Download").forEach{k->val g=files.filter{it.path.contains(k,true)};Text("$k: ${g.size} • ${formatBytes(g.sumOf{it.bytes})}");TextButton(enabled=g.isNotEmpty(),onClick={onSelect(g.map{it.uri}.toSet())}){Text(tr("Review $k","مراجعة $k"))}}
+                listOf("WhatsApp","Telegram","Screenshots","Download").forEach{k->val g=files.filter{it.path.contains(k,true)};Text("${translatedCategory(k,ar)}: ${g.size} • ${formatBytes(g.sumOf{it.bytes})}");TextButton(enabled=g.isNotEmpty(),onClick={onSelect(g.map{it.uri}.toSet())}){Text(tr("Review ","مراجعة ")+translatedCategory(k,ar))}}
             }
             "Files"->{
                 OutlinedTextField(value=name,onValueChange={name=it},label={Text(tr("New file/folder name","الاسم الجديد للملف أو المجلد"))},singleLine=true,modifier=Modifier.fillMaxWidth())
@@ -101,7 +103,7 @@ fun AdvancedTools(files:List<StorageFile>,selected:List<StorageFile>,root:Uri?,t
                 OutlinedButton(enabled=!busy&&selected.isNotEmpty(),onClick={confirm(tr("Move selected files? Sources are removed only after verified copies.","نقل الملفات؟ لن تُحذف المصادر إلا بعد التحقق من النسخ.")){choose{u->runTask{val n=engine.copy(selected,u,true);onChanged();tr("Moved $n","تم نقل $n")}}}}){Text(tr("Move to folder","نقل إلى مجلد"))}
                 OutlinedButton(enabled=!busy&&selected.isNotEmpty(),onClick={choose{u->runTask{val n=engine.zip(selected,u);onChanged();tr("Archived $n files","تم ضغط $n ملف")}}}){Text(tr("Create ZIP","إنشاء ZIP"))}
                 OutlinedButton(enabled=!busy&&selected.size==1&&selected.first().name.endsWith(".zip",true),onClick={choose{u->runTask{val n=engine.unzip(selected.first(),u);onChanged();tr("Extracted $n entries","تم فك $n عنصر")}}}){Text(tr("Extract ZIP safely","فك ضغط ZIP بأمان"))}
-                OutlinedButton(enabled=selected.isNotEmpty(),onClick={try{val intent=Intent(Intent.ACTION_SEND_MULTIPLE).setType("*/*").putParcelableArrayListExtra(Intent.EXTRA_STREAM,ArrayList(selected.map{it.uri})).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);ctx.startActivity(Intent.createChooser(intent,tr("Share files","مشاركة الملفات")))}catch(e:Exception){status=e.message?:""}}){Text(tr("Share selected","مشاركة المحدد"))}
+                OutlinedButton(enabled=selected.isNotEmpty(),onClick={try{val intent=Intent(Intent.ACTION_SEND_MULTIPLE).setType("*/*").putParcelableArrayListExtra(Intent.EXTRA_STREAM,ArrayList(selected.map{it.uri})).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);ctx.startActivity(Intent.createChooser(intent,tr("Share files","مشاركة الملفات")))}catch(e:Exception){status=localizedError(e,ar)}}){Text(tr("Share selected","مشاركة المحدد"))}
                 TextButton(enabled=selected.size==1,onClick={engine.favorite(selected.first().uri);refresh()}){Text(tr("Toggle favorite","إضافة أو إزالة المفضلة"))}
                 Text(tr("Favorites in current scan","المفضلة في الفحص الحالي"))
                 files.filter{it.uri.toString() in favorites}.take(50).forEach{f->TextButton(onClick={onPreview(f)}){Text(f.name)}}
@@ -110,9 +112,9 @@ fun AdvancedTools(files:List<StorageFile>,selected:List<StorageFile>,root:Uri?,t
                 Text(tr("Select files first. Originals are preserved. Choose an output folder.","حدد الملفات أولًا. يتم الاحتفاظ بالأصول. اختر مجلد الإخراج."))
                 Text(tr("Image quality ${quality.toInt()}%","جودة الصور ${quality.toInt()}%"));Slider(value=quality,onValueChange={quality=it},valueRange=20f..100f)
                 Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){listOf("JPEG","PNG","WEBP").forEach{f->FilterChip(selected=format==f,onClick={format=f},label={Text(f)})}}
-                OutlinedTextField(value=dimension,onValueChange={dimension=it.filter(Char::isDigit).take(4)},label={Text(tr("Max image dimension / video height","أقصى بُعد للصورة / ارتفاع الفيديو"))},singleLine=true)
+                OutlinedTextField(value=dimension,onValueChange={dimension=normalizeDigits(it).filter(Char::isDigit).take(4)},label={Text(tr("Max image dimension / video height","أقصى بُعد للصورة / ارتفاع الفيديو"))},singleLine=true)
                 val size=dimension.toIntOrNull()?.coerceIn(240,3840)?:1280
-                OutlinedTextField(value=bitrate,onValueChange={bitrate=it.filter(Char::isDigit).take(5)},label={Text(tr("Video bitrate (kbps)","معدل بت الفيديو (كيلوبت/ثانية)"))},singleLine=true)
+                OutlinedTextField(value=bitrate,onValueChange={bitrate=normalizeDigits(it).filter(Char::isDigit).take(5)},label={Text(tr("Video bitrate (kbps)","معدل بت الفيديو (كيلوبت/ثانية)"))},singleLine=true)
                 val bps=(bitrate.toIntOrNull()?:2500).coerceIn(250,50000)*1000
                 Button(enabled=!busy&&selected.any{it.kind=="Images"},onClick={choose{u->runTask{val n=engine.compressImages(selected,u,quality.toInt(),size,format){i->status=tr("Images: $i","الصور: $i")};onChanged();tr("Saved ${n.first} images: ${formatBytes(n.second)} → ${formatBytes(n.third)}","تم حفظ ${n.first} صورة: ${formatBytes(n.second)} ← ${formatBytes(n.third)}")}}}){Text(tr("Compress images","ضغط الصور"))}
                 Button(enabled=!busy&&selected.any{it.kind=="Videos"},onClick={choose{u->runTask{
@@ -131,9 +133,9 @@ fun AdvancedTools(files:List<StorageFile>,selected:List<StorageFile>,root:Uri?,t
                 Button(enabled=!busy,onClick={runTask{apps=engine.apps();tr("Found ${apps.size} apps","تم العثور على ${apps.size} تطبيق")}}){Text(tr("Analyze visible apps","تحليل التطبيقات الظاهرة"))}
                 apps.take(150).forEach{a->Card(Modifier.fillMaxWidth()){Column(Modifier.padding(10.dp)){
                     Text(a.name,fontWeight=FontWeight.Bold);Text(a.bytes?.let(::formatBytes)?:tr("Size unavailable","الحجم غير متاح"))
-                    Text(tr("Last use: ","آخر استخدام: ")+(a.lastUsed?.takeIf{it>0}?.let{java.util.Date(it).toString()}?:"—"),style=MaterialTheme.typography.bodySmall)
-                    Text(tr("Installed: ","التثبيت: ")+java.util.Date(a.installed).toString(),style=MaterialTheme.typography.bodySmall)
-                    Text(tr("Updated: ","التحديث: ")+java.util.Date(a.updated).toString(),style=MaterialTheme.typography.bodySmall)
+                    Text(tr("Last use: ","آخر استخدام: ")+(a.lastUsed?.takeIf{it>0}?.let{displayDate(it,ar)}?:"—"),style=MaterialTheme.typography.bodySmall)
+                    Text(tr("Installed: ","التثبيت: ")+displayDate(a.installed,ar),style=MaterialTheme.typography.bodySmall)
+                    Text(tr("Updated: ","التحديث: ")+displayDate(a.updated,ar),style=MaterialTheme.typography.bodySmall)
                     Row{TextButton(onClick={runCatching{ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:${a.pkg}")))}}){Text(tr("App settings","إعدادات التطبيق"))};TextButton(onClick={ctx.packageManager.getLaunchIntentForPackage(a.pkg)?.let{ctx.startActivity(it)}}){Text(tr("Open","فتح"))}}
                 }}}
             }
@@ -149,7 +151,7 @@ fun AdvancedTools(files:List<StorageFile>,selected:List<StorageFile>,root:Uri?,t
                 Text(tr("Local activity history • up to 180 records","سجل النشاط المحلي • حتى 180 سجل"))
                 Text(tr("Recorded deletion savings: ","مساحة الحذف المسجلة: ")+formatBytes(history.filter{it.kind=="Delete"}.sumOf{it.bytes}))
                 listOf(1L,7L,30L).forEach{days->val h=history.filter{it.time>=System.currentTimeMillis()-days*86400000};Text(tr("Last $days days: ","آخر $days أيام: ")+formatBytes(h.filter{it.kind=="Delete"}.sumOf{it.bytes})+" • "+h.count{it.kind=="Scan"}+" "+tr("scans","فحص"))}
-                history.take(30).forEach{e->Text("${java.util.Date(e.time)} • ${e.kind} • ${e.files} • ${formatBytes(e.bytes)}",style=MaterialTheme.typography.bodySmall)}
+                history.take(30).forEach{e->Text("${displayDate(e.time,ar)} • ${translatedAction(e.kind,ar)} • ${e.files} • ${formatBytes(e.bytes)}",style=MaterialTheme.typography.bodySmall)}
                 Row{Button(enabled=!busy,onClick={csv.launch("StorageAnalyzer-report.csv")}){Text("CSV")};Spacer(Modifier.width(8.dp));Button(enabled=!busy,onClick={pdf.launch("StorageAnalyzer-report.pdf")}){Text("PDF")}}
                 TextButton(onClick={confirm(tr("Clear activity history?","مسح سجل النشاط؟")){engine.clearHistory();refresh()}}){Text(tr("Clear history","مسح السجل"))}
             }

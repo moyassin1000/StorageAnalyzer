@@ -31,13 +31,13 @@ import kotlinx.coroutines.launch
         Text(tr("Read-only scans of saved folders. Android chooses execution time; large scans may exceed the background time limit. No automatic deletion.","فحص للقراءة فقط للمجلدات المحفوظة. يحدد Android وقت التشغيل؛ قد تتجاوز الفحوص الكبيرة المهلة. لا حذف تلقائي."))
         ToggleRow(tr("Enable periodic scan","تفعيل الفحص الدوري"),config.periodic){if(it)requestNotifications();schedule(it)}
         ToggleRow(tr("Scan only when charging","الفحص أثناء الشحن فقط"),config.wifiPower){schedule(config.periodic,charging=it)}
-        OutlinedTextField(value=hours,onValueChange={hours=it.filter(Char::isDigit).take(3)},label={Text(tr("Interval hours (6–168)","الفاصل بالساعات (6–168)"))},singleLine=true)
+        OutlinedTextField(value=hours,onValueChange={hours=normalizeDigits(it).filter(Char::isDigit).take(3)},label={Text(tr("Interval hours (6–168)","الفاصل بالساعات (6–168)"))},singleLine=true)
         OutlinedButton(onClick={schedule(config.periodic,hours.toLongOrNull()?.coerceIn(6,168)?:24)}){Text(tr("Save interval","حفظ الفاصل"))}
         Text(tr("Notifications","الإشعارات"),style=MaterialTheme.typography.titleMedium)
         ToggleRow(tr("Low storage warning","تنبيه انخفاض المساحة"),config.notifyLow){if(it)requestNotifications();notify(low=it)}
         ToggleRow(tr("More large files or duplicate groups","زيادة الملفات الكبيرة أو التكرارات"),config.notifyFindings){if(it)requestNotifications();notify(findings=it)}
         ToggleRow(tr("Scan completed","اكتمال الفحص"),config.notifyComplete){if(it)requestNotifications();notify(complete=it)}
-        OutlinedTextField(value=large,onValueChange={large=it.filter(Char::isDigit).take(6)},label={Text(tr("Large file threshold MB","حد الملفات الكبيرة بالميجابايت"))},singleLine=true)
+        OutlinedTextField(value=large,onValueChange={large=normalizeDigits(it).filter(Char::isDigit).take(6)},label={Text(tr("Large file threshold MB","حد الملفات الكبيرة بالميجابايت"))},singleLine=true)
         OutlinedButton(onClick={notify(mb=large.toLongOrNull()?.coerceIn(10,100000)?:50)}){Text(tr("Save threshold","حفظ الحد"))}
         TextButton(onClick={reset=true}){Text(tr("Reset scan and appearance preferences","استعادة إعدادات الفحص والمظهر"))}
     }
@@ -50,10 +50,10 @@ import kotlinx.coroutines.launch
         Text(tr("Saved scan history","سجل الفحوص المحفوظة"),style=MaterialTheme.typography.titleMedium)
         if(rows.isEmpty())Text(tr("No completed scans yet.","لا توجد فحوص مكتملة."))
         rows.take(10).forEach{s->Card(Modifier.fillMaxWidth()){Column(Modifier.padding(10.dp)){
-            Text(java.util.Date(s.time).toString()+" • "+if(s.source=="Manual")tr("Manual","يدوي")else tr("Background","خلفية"))
-            Text(tr("Files: ${s.files} • Folders: ${s.roots}","الملفات: ${s.files} • المجلدات: ${s.roots}")+" • "+formatBytes(s.bytes))
+            Text(displayDate(s.time,tr("en","ar")=="ar")+" • "+if(s.source=="Manual")tr("Manual","يدوي")else tr("Background","خلفية"))
+            Text(tr("Files: ${s.files} • Folders: ${s.roots}","الملفات: ${s.files} • المجلدات: ${s.roots}")+" • "+displayBytes(s.bytes,tr("en","ar")=="ar"))
             Text(tr("Duplicates: ${s.duplicateGroups} • Large: ${s.largeFiles} • Skipped: ${s.skipped}","التكرارات: ${s.duplicateGroups} • الكبيرة: ${s.largeFiles} • تعذر: ${s.skipped}"))
-            Text(tr("Free device space: ","المساحة المتاحة: ")+formatBytes(s.freeBytes))
+            Text(tr("Free device space: ","المساحة المتاحة: ")+displayBytes(s.freeBytes,tr("en","ar")=="ar"))
         }}}
         if(rows.isNotEmpty())TextButton(onClick={confirm=true}){Text(tr("Clear saved scans","مسح الفحوص المحفوظة"))}
     }

@@ -44,6 +44,8 @@ private suspend fun loadDeviceMedia(ctx:Context):MediaSummary=withContext(Dispat
 }
 @Composable fun MediaOverview(tr:(String,String)->String,onClose:()->Unit){
     val ctx=LocalContext.current
+    val ar=tr("en","ar")=="ar"
+    fun formatBytes(n:Long)=displayBytes(n,ar)
     var data by remember{mutableStateOf<MediaSummary?>(null)}
     var selected by remember{mutableStateOf(setOf<Uri>())}
     var showTrash by remember{mutableStateOf(false)}
@@ -61,7 +63,7 @@ private suspend fun loadDeviceMedia(ctx:Context):MediaSummary=withContext(Dispat
     val action=rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()){r->if(r.resultCode==Activity.RESULT_OK){selected=emptySet();revision++}else status=tr("System request cancelled","تم إلغاء طلب النظام")}
     LaunchedEffect(revision){
         loading=true
-        try{data=loadDeviceMedia(ctx)}catch(e:CancellationException){throw e}catch(e:Exception){status=e.message?:""}finally{loading=false}
+        try{data=loadDeviceMedia(ctx)}catch(e:CancellationException){throw e}catch(e:Exception){status=localizedError(e,ar)}finally{loading=false}
     }
     val current=if(showTrash)data?.trash.orEmpty()else data?.files.orEmpty()
     val active=current.filter{it.uri in selected}
@@ -70,14 +72,14 @@ private suspend fun loadDeviceMedia(ctx:Context):MediaSummary=withContext(Dispat
         if(Build.VERSION.SDK_INT>=30&&active.isNotEmpty())try{
             val pending=MediaStore.createTrashRequest(ctx.contentResolver,active.map{it.uri},!showTrash)
             action.launch(IntentSenderRequest.Builder(pending.intentSender).build())
-        }catch(e:Exception){status=e.message?:tr("System trash unsupported","سلة النظام غير متاحة")}
+        }catch(e:Exception){status=localizedError(e,ar)}
     }){Text(tr("Continue","متابعة"))}},dismissButton={TextButton(onClick={confirm=false}){Text(tr("Cancel","إلغاء"))}})
     AlertDialog(onDismissRequest=onClose,title={Text(tr("Device media overview","تحليل وسائط الجهاز"))},text={
         LazyColumn(Modifier.fillMaxWidth().heightIn(max=480.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
             item{Text(tr("Only media visible with Android permissions. Private app files, documents and ungranted media are excluded. No automatic deletion.","الوسائط المسموح بها فقط. لا يشمل ملفات التطبيقات الخاصة أو المستندات أو الوسائط غير المصرح بها. لا حذف تلقائي."))}
             item{OutlinedButton(onClick={request.launch(permissions)}){Text(tr("Grant or change media access","منح أو تغيير صلاحيات الوسائط"))}}
             item{if(loading)LinearProgressIndicator(Modifier.fillMaxWidth());if(status.isNotBlank())Text(status)}
-            item{data?.let{d->Text(tr("Visible media: ${d.files.size} • ${formatBytes(d.files.sumOf{it.bytes})}","الوسائط الظاهرة: ${d.files.size} • ${formatBytes(d.files.sumOf{it.bytes})}"));d.files.groupBy{it.kind}.forEach{(k,g)->Text("$k: ${g.size} • ${formatBytes(g.sumOf{it.bytes})}")}}}
+            item{data?.let{d->Text(tr("Visible media: ${d.files.size} • ${formatBytes(d.files.sumOf{it.bytes})}","الوسائط الظاهرة: ${d.files.size} • ${formatBytes(d.files.sumOf{it.bytes})}"));d.files.groupBy{it.kind}.forEach{(k,g)->Text("${translatedCategory(k,ar)}: ${g.size} • ${formatBytes(g.sumOf{it.bytes})}")}}}
             if(Build.VERSION.SDK_INT>=30)item{Row{FilterChip(selected=!showTrash,onClick={showTrash=false;selected=emptySet()},label={Text(tr("Media","الوسائط"))});Spacer(Modifier.width(6.dp));FilterChip(selected=showTrash,onClick={showTrash=true;selected=emptySet()},label={Text(tr("System trash","سلة النظام"))})}}
             if(Build.VERSION.SDK_INT>=30&&active.isNotEmpty())item{Button(onClick={confirm=true}){Text(if(showTrash)tr("Restore ${active.size}","استعادة ${active.size}")else tr("Trash ${active.size}","نقل ${active.size} للسلة"))}}
             items(current,key={it.uri.toString()}){f->Row(Modifier.fillMaxWidth()){if(Build.VERSION.SDK_INT>=30)Checkbox(checked=f.uri in selected,onCheckedChange={v->if(v&&selected.size<100)selected=selected+f.uri else if(!v)selected=selected-f.uri});TextButton(onClick={preview=f},modifier=Modifier.weight(1f)){Text(f.name+" • "+formatBytes(f.bytes))}}}
