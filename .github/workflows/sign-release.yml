@@ -1,11 +1,13 @@
 name: Sign release bundle
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
 permissions:
   contents: read
 jobs:
   sign:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || vars.SIGNING_ENABLED == 'true')
     runs-on: ubuntu-latest
     environment: production-signing
     timeout-minutes: 25
@@ -29,8 +31,8 @@ jobs:
           ADMOB_INTERSTITIAL_ID: ${{ vars.ADMOB_INTERSTITIAL_ID }}
           ADMOB_NATIVE_ID: ${{ vars.ADMOB_NATIVE_ID }}
           ADMOB_REWARDED_ID: ${{ vars.ADMOB_REWARDED_ID }}
-        run: gradle --no-daemon :app:testDebugUnitTest :app:bundleRelease
-      - name: Sign with configured upload key
+        run: gradle --no-daemon :app:testDebugUnitTest :app:assembleRelease :app:bundleRelease
+      - name: Sign and verify release APK and AAB with pinned certificate
         env:
           KEY_B64: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.ANDROID_UPLOAD_STORE_PASSWORD }}
@@ -47,12 +49,24 @@ jobs:
           keyfile=$(mktemp)
           trap 'rm -f "$keyfile"' EXIT
           printf '%s' "$KEY_B64" | base64 --decode > "$keyfile"
+          expected='12599a653bdea1f0dcbdb5e8891b85916d800251a264db564f053eac55518def'
+          actual=$(keytool -exportcert -keystore "$keyfile" -alias "$KEY_ALIAS" -storepass:env STORE_PASSWORD | sha256sum | cut -d' ' -f1)
+          [[ "$actual" == "$expected" ]] || { echo "Signing key mismatch. Refusing to sign."; exit 1; }
           mkdir -p signed
+          bt="${ANDROID_HOME}/build-tools/35.0.0"
+          "$bt/zipalign" -P 16 -f 4 app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/StorageAnalyzer-aligned.apk"
+          "$bt/apksigner" sign --ks "$keyfile" --ks-key-alias "$KEY_ALIAS" --ks-pass env:STORE_PASSWORD --key-pass env:KEY_PASSWORD --out signed/StorageAnalyzer-signed.apk "$RUNNER_TEMP/StorageAnalyzer-aligned.apk"
+          "$bt/apksigner" verify --verbose --print-certs signed/StorageAnalyzer-signed.apk | tee signed/APK-verification.txt
+          grep -iq "certificate SHA-256 digest: $expected" signed/APK-verification.txt
+          "$bt/zipalign" -c -P 16 4 signed/StorageAnalyzer-signed.apk
           jarsigner -keystore "$keyfile" -storepass:env STORE_PASSWORD -keypass:env KEY_PASSWORD -signedjar signed/StorageAnalyzer-signed.aab app/build/outputs/bundle/release/app-release.aab "$KEY_ALIAS"
           jarsigner -verify signed/StorageAnalyzer-signed.aab
+          keytool -printcert -jarfile signed/StorageAnalyzer-signed.aab -rfc > signed/AAB-certificate.pem
+          openssl x509 -in signed/AAB-certificate.pem -outform DER | sha256sum | grep -i "^$expected "
+          printf '%s\n' "$expected" > signed/SIGNING-SHA256.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: StorageAnalyzer-signed-AAB
-          path: signed/StorageAnalyzer-signed.aab
+          name: StorageAnalyzer-signed-release
+          path: signed/
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 7
