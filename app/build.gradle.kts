@@ -10,8 +10,8 @@ android {
         applicationId = "com.moyassin.storageanalyzer"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "1.1"
+        versionCode = 3
+        versionName = "1.2"
     }
     buildFeatures { compose = true }
     compileOptions {
@@ -33,5 +33,8 @@ dependencies {
     implementation("androidx.media3:media3-transformer:1.6.1")
     implementation("androidx.media3:media3-effect:1.6.1")
     implementation("androidx.work:work-runtime-ktx:2.10.1")
+    implementation("com.google.android.ump:user-messaging-platform:3.2.0")
+    implementation("com.android.billingclient:billing:8.2.1")
+    implementation("androidx.exifinterface:exifinterface:1.4.1")
     testImplementation("junit:junit:4.13.2")
 }

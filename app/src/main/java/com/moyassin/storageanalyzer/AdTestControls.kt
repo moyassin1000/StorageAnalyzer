@@ -54,7 +54,7 @@ import com.google.android.gms.ads.nativead.*
                 val cta=TextView(c).apply{text=ad.callToAction.orEmpty()}
                 val media=MediaView(c)
                 layout.addView(badge);layout.addView(headline);layout.addView(media,LinearLayout.LayoutParams(-1,200));layout.addView(body);layout.addView(cta)
-                addView(layout);headlineView=headline;bodyView=body;callToActionView=cta;mediaView=media;media.mediaContent=ad.mediaContent;setNativeAd(ad)
+                addView(layout);headlineView=headline;bodyView=body;callToActionView=cta;mediaView=media;ad.mediaContent?.let{media.mediaContent=it};setNativeAd(ad)
             }
         },modifier=Modifier.fillMaxWidth())}
         if(message.isNotBlank())Text(message)

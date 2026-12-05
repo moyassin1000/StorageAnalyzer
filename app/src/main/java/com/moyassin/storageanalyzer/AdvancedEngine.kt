@@ -200,10 +200,10 @@ class AdvancedEngine(private val ctx:Context) {
     suspend fun report(dest:Uri,files:List<StorageFile>,pdf:Boolean)=withContext(Dispatchers.IO){
         val summaries=files.groupBy{it.kind}.map{(k,v)->Triple(k,v.size,v.sumOf{it.bytes})}
         if(!pdf)output(dest).bufferedWriter().use{w->w.appendLine("Category,Files,Bytes");summaries.forEach{w.appendLine("${it.first},${it.second},${it.third}")};w.appendLine("History date,Action,Files,Bytes");history().forEach{w.appendLine("${it.time},${it.kind},${it.files},${it.bytes}")}}
-        else PdfDocument().use{doc->
+        else {val doc=PdfDocument();try{
             val lines=listOf("Storage Analyzer - local scan report","Generated: "+java.util.Date(),"Scanned files: ${files.size}","Scanned size: ${formatBytes(files.sumOf{it.bytes})}")+summaries.map{"${it.first}: ${it.second} files - ${formatBytes(it.third)}"}+listOf("Recent activity")+history().take(30).map{"${java.util.Date(it.time)}  ${it.kind}: ${it.files}"}
             lines.chunked(34).forEachIndexed{i,chunk->val page=doc.startPage(PdfDocument.PageInfo.Builder(595,842,i+1).create());val paint=Paint().apply{textSize=13f;isAntiAlias=true};chunk.forEachIndexed{n,line->page.canvas.drawText(line.take(85),30f,45f+n*22,paint)};doc.finishPage(page)}
             output(dest).use{doc.writeTo(it)}
-        }
+        }finally{doc.close()}}
     }
 }

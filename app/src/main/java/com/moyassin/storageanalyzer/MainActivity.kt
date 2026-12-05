@@ -13,6 +13,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -115,6 +118,9 @@ private fun Home(arabic:Boolean,dark:Boolean,testAds:Boolean,tr:(String,String)-
     var preview by remember { mutableStateOf<StorageFile?>(null) }
     var sort by remember { mutableStateOf("Size") }
     var customSize by remember { mutableStateOf("") }
+    var grid by remember { mutableStateOf(false) }
+    var extension by remember { mutableStateOf("") }
+    var days by remember { mutableStateOf("") }
     var reminder by remember { mutableStateOf(ctx.getSharedPreferences("settings",0).getBoolean("reminder",false)) }
     val notifyPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted -> if(!granted){reminder=false;ctx.getSharedPreferences("settings",0).edit().putBoolean("reminder",false).apply();scheduleReminder(ctx,false)} }
     var root by remember { mutableStateOf<Uri?>(engine.savedRoot()) }
@@ -188,7 +194,7 @@ private fun Home(arabic:Boolean,dark:Boolean,testAds:Boolean,tr:(String,String)-
                 } finally { deleting=false }
             }
         }) {Text(tr("Delete","حذف"))}},dismissButton={TextButton(onClick={confirm=false}){Text(tr("Cancel","إلغاء"))}})
-    Scaffold(topBar={TopAppBar(title={Column { Text("Storage Analyzer",fontWeight=FontWeight.Bold); Text("V1.1 • Build 2",style=MaterialTheme.typography.labelSmall) }},
+    Scaffold(topBar={TopAppBar(title={Column { Text("Storage Analyzer",fontWeight=FontWeight.Bold); Text("V1.2 • Build 3",style=MaterialTheme.typography.labelSmall) }},
         actions={IconButton(onClick={root?.let{start(it)}},enabled=root!=null && !busy && !deleting){Icon(Icons.Default.Refresh,tr("Rescan","إعادة الفحص"))}})},
         bottomBar={
             Column {
@@ -196,7 +202,10 @@ private fun Home(arabic:Boolean,dark:Boolean,testAds:Boolean,tr:(String,String)-
                 NavigationBar { navNames.forEachIndexed { i,label -> NavigationBarItem(selected=page==i,onClick={page=i},icon={Icon(navIcons[i],null)},label={Text(label,maxLines=1,style=MaterialTheme.typography.labelSmall)}) } }
             }
         }) { padding ->
-        LazyColumn(Modifier.fillMaxSize().padding(padding),contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+        if(page==5){ Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp)) {
+            if(busy || deleting) { Text(tr("Wait for the current operation to complete.","انتظر انتهاء العملية الحالية.")); LinearProgressIndicator(Modifier.fillMaxWidth()) }
+            else AdvancedTools(files,selectedFiles,root,tr,{root?.let{start(it)}},{open(it)},{selection=it;filter="All";search="";extension="";days="";page=3})
+        } } else LazyColumn(Modifier.fillMaxSize().padding(padding),contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
             if(message.isNotEmpty()) item { Card(Modifier.fillMaxWidth()){Row(Modifier.padding(12.dp),verticalAlignment=Alignment.CenterVertically){Text(message,Modifier.weight(1f));IconButton(onClick={message=""}){Icon(Icons.Default.Close,null)}}} }
             if(busy) item { Card { Column(Modifier.fillMaxWidth().padding(16.dp)){Text(status);LinearProgressIndicator(Modifier.fillMaxWidth());TextButton(onClick={job?.cancel()}){Text(tr("Cancel scan","إيقاف الفحص"))}} } }
             if(deleting) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
@@ -211,7 +220,7 @@ private fun Home(arabic:Boolean,dark:Boolean,testAds:Boolean,tr:(String,String)-
                                 Text(formatBytes(stats.second),color=Cyan,style=MaterialTheme.typography.headlineLarge,fontWeight=FontWeight.Bold)
                                 Text(tr("free of ${formatBytes(stats.first)}","متاح من ${formatBytes(stats.first)}"),color=Color.White)
                                 Spacer(Modifier.height(12.dp))
-                                LinearProgressIndicator(progress={pct.coerceIn(0f,1f)},modifier=Modifier.fillMaxWidth(),color=Cyan,trackColor=Color(0xFF344567))
+                                LinearProgressIndicator(progress={pct.coerceIn(0f,1f)},modifier=Modifier.fillMaxWidth(),color=when{pct>=.9f->Color(0xFFFF6565);pct>=.75f->Color(0xFFFFA740);pct>=.5f->Color(0xFFFFD45E);else->Color(0xFF4ADE80)},trackColor=Color(0xFF344567))
                                 Text(tr("Used ${(pct*100).toInt()}%","مستخدم ${(pct*100).toInt()}%"),color=Color.White)
                             }
                         }
@@ -219,6 +228,7 @@ private fun Home(arabic:Boolean,dark:Boolean,testAds:Boolean,tr:(String,String)-
                     item { Button(onClick={pick.launch(null)},enabled=!busy&&!deleting,modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.FolderOpen,null);Spacer(Modifier.width(8.dp));Text(tr("Choose folder & scan","اختيار مجلد وفحصه"))} }
                     item { OutlinedButton(onClick={page=5},modifier=Modifier.fillMaxWidth(),enabled=!busy&&!deleting){Text(tr("Advanced tools • Media • Reports","الأدوات المتقدمة • الوسائط • التقارير"))} }
                     item { Text(tr("Device totals above; results below cover only the chosen folder.","إجمالي الجهاز بالأعلى؛ النتائج تخص المجلد المختار فقط."),style=MaterialTheme.typography.bodySmall) }
+                    item { if(files.isNotEmpty()) CategoryRing(files,tr) }
                     item { Metric(tr("Scanned files","الملفات المفحوصة"),"${files.size}",Icons.Default.Folder) }
                     item { Metric(tr("Scanned size","الحجم المفحوص"),formatBytes(files.sumOf{it.bytes}),Icons.Default.Storage) }
                     item { Metric(tr("Duplicate groups","مجموعات التكرار"),"${duplicates.size}",Icons.Default.ContentCopy) }
@@ -237,7 +247,7 @@ private fun Home(arabic:Boolean,dark:Boolean,testAds:Boolean,tr:(String,String)-
                         }} }
                     }
                     item {Text(tr("Largest files","الملفات الأكبر"),style=MaterialTheme.typography.titleLarge)}
-                    item { Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){listOf(10L,50L,100L,500L,1024L).forEach{n-> FilterChip(selected=threshold==n,onClick={threshold=n},label={Text(if(n==1024L)"1GB" else "${n}MB",style=MaterialTheme.typography.labelSmall)})}} }
+                    item { Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){listOf(10L,50L,100L,500L,1024L).forEach{n-> FilterChip(selected=threshold==n,onClick={threshold=n},label={Text(if(n==1024L)"1GB" else "${n}MB",style=MaterialTheme.typography.labelSmall)})}} }
                     item { OutlinedTextField(value=customSize,onValueChange={customSize=it.filter(Char::isDigit).take(6)},label={Text(tr("Custom minimum MB (optional)","حد أدنى مخصص بالميجابايت"))},singleLine=true,modifier=Modifier.fillMaxWidth()) }
                     items(files.filter{it.bytes>=(customSize.toLongOrNull()?:threshold)*1024*1024},key={"large:"+it.uri}){f-> FileRow(f,f.uri in selection,{selection=toggle(selection,f.uri)}, {open(f)})}
                 }
@@ -253,22 +263,27 @@ private fun Home(arabic:Boolean,dark:Boolean,testAds:Boolean,tr:(String,String)-
                 }
                 3 -> {
                     item {OutlinedTextField(value=search,onValueChange={search=it},label={Text(tr("Search files","البحث عن الملفات"))},leadingIcon={Icon(Icons.Default.Search,null)},modifier=Modifier.fillMaxWidth(),singleLine=true)}
-                    item {TextButton(onClick={filter="All"}){Text(tr("Filter: ","التصنيف: ")+kindLabel(filter,tr)+tr(" • Reset"," • إلغاء"))}}
+                    item { Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){listOf("All","Images","Videos","Audio","Documents","APK","Archives","Other").forEach{kind->FilterChip(selected=filter==kind,onClick={filter=kind},label={Text(kindLabel(kind,tr))})}} }
+                    item { Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){OutlinedTextField(value=extension,onValueChange={extension=it},label={Text(tr("Extension","الامتداد"))},singleLine=true,modifier=Modifier.weight(1f));OutlinedTextField(value=days,onValueChange={days=it.filter(Char::isDigit).take(4)},label={Text(tr("Older than days","أقدم من أيام"))},singleLine=true,modifier=Modifier.weight(1f))} }
+                    item { Setting(tr("Grid gallery","معرض شبكي"),grid){grid=it} }
                     item { Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){listOf("Size" to tr("Size","الحجم"),"Name" to tr("Name","الاسم"),"Date" to tr("Date","التاريخ")).forEach{(k,v)->FilterChip(selected=sort==k,onClick={sort=k},label={Text(v)})}} }
-                    val filtered=files.filter{(filter=="All"||it.kind==filter)&&(it.name.contains(search,true)||it.path.contains(search,true))}.let{when(sort){"Name"->it.sortedBy{f->f.name.lowercase()};"Date"->it.sortedByDescending{f->f.modified};else->it.sortedByDescending{f->f.bytes}}}
-                    items(filtered,key={"file:"+it.uri}){f->FileRow(f,f.uri in selection,{selection=toggle(selection,f.uri)},{open(f)})}
+                    val filtered=files.filter{(filter=="All"||it.kind==filter)&&(it.name.contains(search,true)||it.path.contains(search,true))&&(extension.isBlank()||it.name.substringAfterLast('.',"").equals(extension.trimStart('.'),true))&&(days.toLongOrNull()?.let{d->it.modified>0&&it.modified<System.currentTimeMillis()-d*86400000}?:true)}.let{when(sort){"Name"->it.sortedBy{f->f.name.lowercase()};"Date"->it.sortedByDescending{f->f.modified};else->it.sortedByDescending{f->f.bytes}}}
+                    if(grid) items(filtered.chunked(2),key={g->"grid:"+g.first().uri}){g->Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){g.forEach{f->Box(Modifier.weight(1f)){GalleryTile(f,f.uri in selection,{selection=toggle(selection,f.uri)},{open(f)})}};if(g.size==1)Spacer(Modifier.weight(1f))}} else items(filtered,key={"file:"+it.uri}){f->FileRow(f,f.uri in selection,{selection=toggle(selection,f.uri)},{open(f)})}
                 }
                 4 -> {
                     item {Text(tr("Settings","الإعدادات"),style=MaterialTheme.typography.headlineSmall)}
                     item {Setting(tr("Arabic language","اللغة العربية"),arabic,onLanguage)}
                     item {Setting(tr("Dark mode","الوضع الليلي"),dark,onTheme)}
+                    item { Setting(tr("Daily storage reminder","تذكير يومي بالمساحة"),reminder){enabled->reminder=enabled;ctx.getSharedPreferences("settings",0).edit().putBoolean("reminder",enabled).apply();scheduleReminder(ctx,enabled);if(enabled&&android.os.Build.VERSION.SDK_INT>=33)notifyPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)} }
                     item {Setting(tr("AdMob test banner (development only)","إعلان AdMob تجريبي (للتطوير فقط)"),testAds,onAds)}
                     item {Text(tr("File scanning and hashing stay on your phone. Only selected folders can be accessed. No account is required. Test ads may use network/device data when enabled.","فحص الملفات يتم على هاتفك فقط. الوصول للمجلدات المختارة فقط. لا يلزم حساب. الإعلانات التجريبية قد تستخدم بيانات الشبكة والجهاز عند تفعيلها."))}
                     item { if(testAds) AdTestControls(tr) }
+                    item { CommercialSettings(tr) }
                     item { TextButton(onClick={page=5}){Text(tr("Advanced tools","الأدوات المتقدمة"))} }
-                    item {Text("Storage Analyzer V1.1 Build 2",style=MaterialTheme.typography.labelLarge)}
+                    item { TextButton(onClick={try{ctx.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("market://details?id="+ctx.packageName)))}catch(_:Exception){message=tr("Listing not published yet","لم يُنشر التطبيق بعد")}}){Text(tr("Rate app","تقييم التطبيق"))} }
+                    item { TextButton(onClick={ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,"Storage Analyzer"),tr("Share app","مشاركة التطبيق")))}){Text(tr("Share app","مشاركة التطبيق"))} }
+                    item {Text("Storage Analyzer V1.2 Build 3",style=MaterialTheme.typography.labelLarge)}
                 }
-                5 -> { item { AdvancedTools(files,selectedFiles,root,tr,{root?.let{start(it)}},{open(it)},{selection=it;page=3}) } }
             }
             if(page in 1..3 && selection.isNotEmpty()) item {
                 Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(12.dp)){

@@ -71,7 +71,8 @@ suspend fun compressVideo(ctx:Context,source:StorageFile,target:Uri,height:Int,p
                     val opt=BitmapFactory.Options().apply{inJustDecodeBounds=true};ctx.contentResolver.openInputStream(file.uri)?.use{BitmapFactory.decodeStream(it,null,opt)}
                     var sample=1;while(maxOf(opt.outWidth,opt.outHeight)/sample>1200)sample*=2
                     val b=ctx.contentResolver.openInputStream(file.uri)?.use{BitmapFactory.decodeStream(it,null,BitmapFactory.Options().apply{inSampleSize=sample})}
-                    b to "${opt.outWidth} × ${opt.outHeight}"
+                    val exif=runCatching{ctx.contentResolver.openInputStream(file.uri)?.use{stream->androidx.exifinterface.media.ExifInterface(stream).let{e->listOfNotNull(e.getAttribute(androidx.exifinterface.media.ExifInterface.TAG_DATETIME_ORIGINAL),e.getAttribute(androidx.exifinterface.media.ExifInterface.TAG_MAKE),e.getAttribute(androidx.exifinterface.media.ExifInterface.TAG_MODEL)).joinToString(" • ")}}}.getOrNull().orEmpty()
+                    b to ("${opt.outWidth} × ${opt.outHeight}"+if(exif.isNotBlank())" • "+exif else "")
                 }
                 "Videos"->{val m=MediaMetadataRetriever();try{m.setDataSource(ctx,file.uri);null to "${m.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)} × ${m.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)} • ${(m.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()?:0)/1000}s"}finally{m.release()}}
                 else->null to file.mime

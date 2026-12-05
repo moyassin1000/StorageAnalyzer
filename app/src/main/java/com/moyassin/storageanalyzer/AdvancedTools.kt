@@ -37,7 +37,8 @@ fun AdvancedTools(files:List<StorageFile>,selected:List<StorageFile>,root:Uri?,t
     var pendingDest by remember{mutableStateOf<((Uri)->Unit)?>(null)}
     var confirmAction by remember{mutableStateOf<(() -> Unit)?>(null)}
     var confirmText by remember{mutableStateOf("")}
-    var reportPdf by remember{mutableStateOf(false)}
+    var compare by remember{mutableStateOf<Pair<StorageFile,StorageFile>?>(null)}
+    compare?.let{p->ComparePhotos(p.first,p.second,tr){compare=null}}
     fun refresh(){trash=engine.trash();history=engine.history();favorites=engine.favorites()}
     fun runTask(action:suspend ()->String){
         if(busy)return
@@ -70,7 +71,7 @@ fun AdvancedTools(files:List<StorageFile>,selected:List<StorageFile>,root:Uri?,t
                 Button(enabled=!busy&&files.any{it.kind=="Images"},onClick={runTask{photoReview=engine.reviewPhotos(files){n->status=tr("Reviewed $n images","تمت مراجعة $n صورة")};val r=photoReview!!;tr("Reviewed ${r.analyzed}; skipped ${r.skipped}","تمت مراجعة ${r.analyzed}؛ تعذر ${r.skipped}")}}){Text(tr("Analyze similar and low-quality photos","تحليل الصور المتشابهة والمنخفضة الجودة"))}
                 photoReview?.let{r->
                     Text(tr("Similar pairs: ${r.similar.size} (up to 500)","الأزواج المتشابهة: ${r.similar.size} (حتى 500)"))
-                    r.similar.take(30).forEach{(a,b)->Card{Column(Modifier.padding(10.dp)){Text(a.file.name+" / "+b.file.name);Row{TextButton(onClick={onPreview(a.file)}){Text("1")};TextButton(onClick={onPreview(b.file)}){Text("2")};TextButton(onClick={onSelect(setOf(b.file.uri))}){Text(tr("Select second","تحديد الثانية"))}}}}}
+                    r.similar.take(30).forEach{(a,b)->Card{Column(Modifier.padding(10.dp)){Text(a.file.name+" / "+b.file.name);Row{TextButton(onClick={compare=a.file to b.file}){Text(tr("Compare","مقارنة"))};TextButton(onClick={onPreview(a.file)}){Text("1")};TextButton(onClick={onPreview(b.file)}){Text("2")};TextButton(onClick={onSelect(setOf(b.file.uri))}){Text(tr("Select second","تحديد الثانية"))}}}}}
                     Text(tr("Quality suggestions: ${r.lowQuality.size}","اقتراحات الجودة: ${r.lowQuality.size}"))
                     r.lowQuality.take(30).forEach{p->TextButton(onClick={onPreview(p.file)}){Text("${p.file.name} • ${p.width} × ${p.height}")}}
                 }
@@ -83,6 +84,7 @@ fun AdvancedTools(files:List<StorageFile>,selected:List<StorageFile>,root:Uri?,t
             "Folders"->{
                 val groups=files.groupBy{it.path.substringBeforeLast('/')}
                 val total=files.sumOf{it.bytes}
+                FolderMap(groups,tr){onSelect(it.map{f->f.uri}.toSet())}
                 groups.entries.sortedByDescending{it.value.sumOf{f->f.bytes}}.take(100).forEach{(p,g)->Card(Modifier.fillMaxWidth()){Column(Modifier.padding(10.dp)){
                     Text(p,fontWeight=FontWeight.Bold);Text("${g.size} • ${formatBytes(g.sumOf{it.bytes})}")
                     LinearProgressIndicator(progress={if(total>0)g.sumOf{it.bytes}.toFloat()/total else 0f},modifier=Modifier.fillMaxWidth())
@@ -143,6 +145,7 @@ fun AdvancedTools(files:List<StorageFile>,selected:List<StorageFile>,root:Uri?,t
             "Reports"->{
                 Text(tr("Local activity history • up to 180 records","سجل النشاط المحلي • حتى 180 سجل"))
                 Text(tr("Recorded deletion savings: ","مساحة الحذف المسجلة: ")+formatBytes(history.filter{it.kind=="Delete"}.sumOf{it.bytes}))
+                listOf(1L,7L,30L).forEach{days->val h=history.filter{it.time>=System.currentTimeMillis()-days*86400000};Text(tr("Last $days days: ","آخر $days أيام: ")+formatBytes(h.filter{it.kind=="Delete"}.sumOf{it.bytes})+" • "+h.count{it.kind=="Scan"}+" "+tr("scans","فحص"))}
                 history.take(30).forEach{e->Text("${java.util.Date(e.time)} • ${e.kind} • ${e.files} • ${formatBytes(e.bytes)}",style=MaterialTheme.typography.bodySmall)}
                 Row{Button(enabled=!busy,onClick={csv.launch("StorageAnalyzer-report.csv")}){Text("CSV")};Spacer(Modifier.width(8.dp));Button(enabled=!busy,onClick={pdf.launch("StorageAnalyzer-report.pdf")}){Text("PDF")}}
                 TextButton(onClick={confirm(tr("Clear activity history?","مسح سجل النشاط؟")){engine.clearHistory();refresh()}}){Text(tr("Clear history","مسح السجل"))}
