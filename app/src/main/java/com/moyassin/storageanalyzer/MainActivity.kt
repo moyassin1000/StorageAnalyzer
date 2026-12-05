@@ -42,6 +42,9 @@ import com.google.android.gms.ads.AdSize
 import com.google.android.gms.ads.AdView
 import com.google.android.gms.ads.MobileAds
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.withLock
+import androidx.compose.foundation.isSystemInDarkTheme
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -94,14 +97,19 @@ private fun StorageApp() {
     var arabic by remember { mutableStateOf(prefs.getBoolean("arabic",false)) }
     var dark by remember { mutableStateOf(prefs.getBoolean("dark",false)) }
     var testAds by remember { mutableStateOf(prefs.getBoolean("testAds",false)) }
+    val store=remember{PreferenceStore(ctx)}
+    val options by store.preferences.collectAsState(initial=ScanPreferences())
+    val settingsScope=rememberCoroutineScope()
     var intro by remember { mutableStateOf(true) }
     val tr: (String,String)->String = { e,a -> if(arabic) a else e }
-    val scheme = if(dark) darkColorScheme(primary=Cyan,secondary=Purple) else lightColorScheme(primary=Blue,secondary=Purple)
+    val effectiveDark=when(options.theme){"Dark"->true;"Light"->false;else->isSystemInDarkTheme()}
+    val accent=when(options.accent){"Purple"->Purple;"Green"->Color(0xFF059669);"Cyan"->Color(0xFF0891B2);else->Blue}
+    val scheme = if(effectiveDark) darkColorScheme(primary=accent,secondary=Cyan) else lightColorScheme(primary=accent,secondary=Purple)
     MaterialTheme(colorScheme=scheme) {
         CompositionLocalProvider(LocalLayoutDirection provides if(arabic) LayoutDirection.Rtl else LayoutDirection.Ltr) {
-            if(intro) Intro { intro=false } else Home(arabic,dark,testAds,tr,
+            if(intro && !options.reducedMotion) Intro { intro=false } else Home(arabic,effectiveDark,testAds,tr,
                 { arabic=it; prefs.edit().putBoolean("arabic",it).apply() },
-                { dark=it; prefs.edit().putBoolean("dark",it).apply() },
+                { dark=it; settingsScope.launch{store.appearance(if(it)"Dark" else "Light",options.accent,options.reducedMotion)}; prefs.edit().putBoolean("dark",it).apply() },
                 { testAds=it; prefs.edit().putBoolean("testAds",it).apply() })
         }
     }
@@ -115,6 +123,13 @@ private fun Home(arabic:Boolean,dark:Boolean,testAds:Boolean,tr:(String,String)-
     val scope = rememberCoroutineScope()
     val scanner = remember { Scanner(ctx) }
     val engine = remember { AdvancedEngine(ctx) }
+    val store=remember{PreferenceStore(ctx)}
+    val config by store.preferences.collectAsState(initial=ScanPreferences())
+    val snapshots by remember{ScanDatabase.get(ctx).snapshots().observe()}.collectAsState(initial=emptyList())
+    var scanAll by remember{mutableStateOf(false)}
+    var progress by remember{mutableStateOf<Float?>(null)}
+    var manageRoots by remember{mutableStateOf(false)}
+    var mediaOverview by remember{mutableStateOf(false)}
     var preview by remember { mutableStateOf<StorageFile?>(null) }
     var sort by remember { mutableStateOf("Size") }
     var customSize by remember { mutableStateOf("") }
@@ -137,20 +152,24 @@ private fun Home(arabic:Boolean,dark:Boolean,testAds:Boolean,tr:(String,String)-
     var confirm by remember { mutableStateOf(false) }
     var stats by remember { mutableStateOf(deviceStats()) }
     var message by remember { mutableStateOf("") }
-    fun start(uri:Uri) {
+    fun start(uri:Uri,all:Boolean=scanAll) {
         if(busy) return
         job?.cancel()
-        root=uri; selection=emptySet(); result=null; busy=true; message=""
+        root=uri; scanAll=all; selection=emptySet(); result=null; busy=true; progress=null; message=""
         status=tr("Scanning…","جاري الفحص…")
         job=scope.launch {
             try {
-                result=scanner.scan(uri) { count,phase ->
+                val prefs=store.preferences.first()
+                val roots=if(all)(prefs.roots.map(Uri::parse)+uri).distinct() else listOf(uri)
+                result=ScanCoordinator.lock.withLock{scanner.scan(roots) { count,phase ->
                     withContext(Dispatchers.Main) {
-                        status=if(phase=="Scanning") tr("Files scanned: $count","الملفات المفحوصة: $count") else tr("Duplicate checks: $count","فحص التكرار: $count")
+                        val total=phase.substringAfterLast("/","").toIntOrNull()
+                        progress=total?.takeIf{it>0}?.let{count.toFloat()/it}
+                        status=if(phase=="Scanning") tr("Files scanned: $count","الملفات المفحوصة: $count") else tr("Duplicate checks: $count${total?.let{"/$it"}.orEmpty()}","فحص التكرار: $count${total?.let{"/$it"}.orEmpty()}")
                     }
-                }
+                }}
                 stats=deviceStats()
-                result?.let { engine.record("Scan",it.files.size,it.files.sumOf{f->f.bytes}) }
+                result?.let { engine.record("Scan",it.files.size,it.files.sumOf{f->f.bytes});ScanCoordinator.save(ctx,ScanCoordinator.snapshot(it,"Manual",roots.size,prefs.largeMb,stats.second));if(prefs.notifyComplete)notifyStorage(ctx,102,tr("Scan complete","اكتمل الفحص"),tr("Files: ${it.files.size}","الملفات: ${it.files.size}")) }
             } catch(e:CancellationException) { throw e }
             catch(e:Exception) { message=tr("Cannot access folder. Choose it again.","تعذر الوصول للمجلد. اختره مرة أخرى.") }
             finally { busy=false }
@@ -160,9 +179,11 @@ private fun Home(arabic:Boolean,dark:Boolean,testAds:Boolean,tr:(String,String)-
         if(uri!=null) {
             try { ctx.contentResolver.takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION) } catch(_:Exception) {}
             engine.saveRoot(uri)
-            start(uri)
+            scope.launch{if(ctx.contentResolver.persistedUriPermissions.any{it.uri==uri&&it.isReadPermission})store.addRoot(uri);start(uri,false)}
         }
     }
+    if(manageRoots) AlertDialog(onDismissRequest={manageRoots=false},title={Text(tr("Saved folders","المجلدات المحفوظة"))},text={Column(Modifier.heightIn(max=350.dp).verticalScroll(rememberScrollState())){config.roots.forEach{u->Row(verticalAlignment=Alignment.CenterVertically){Text(Uri.parse(u).lastPathSegment?:u,Modifier.weight(1f));TextButton(onClick={scope.launch{store.removeRoot(u);runCatching{val p=ctx.contentResolver.persistedUriPermissions.firstOrNull{it.uri.toString()==u};if(p!=null){val flags=(if(p.isReadPermission)Intent.FLAG_GRANT_READ_URI_PERMISSION else 0) or (if(p.isWritePermission)Intent.FLAG_GRANT_WRITE_URI_PERMISSION else 0);ctx.contentResolver.releasePersistableUriPermission(p.uri,flags)}};if(root?.toString()==u)root=null;result=null;selection=emptySet()}}){Text(tr("Forget","إزالة"))}}}}},confirmButton={TextButton(onClick={manageRoots=false;pick.launch(null)}){Text(tr("Add folder","إضافة مجلد"))}},dismissButton={TextButton(onClick={manageRoots=false}){Text(tr("Close","إغلاق"))}})
+    if(mediaOverview) MediaOverview(tr){mediaOverview=false}
     val files=result?.files.orEmpty()
     val duplicates=result?.duplicates.orEmpty()
     val selectedFiles=files.filter { it.uri in selection }
@@ -194,11 +215,11 @@ private fun Home(arabic:Boolean,dark:Boolean,testAds:Boolean,tr:(String,String)-
                 } finally { deleting=false }
             }
         }) {Text(tr("Delete","حذف"))}},dismissButton={TextButton(onClick={confirm=false}){Text(tr("Cancel","إلغاء"))}})
-    Scaffold(topBar={TopAppBar(title={Column { Text("Storage Analyzer",fontWeight=FontWeight.Bold); Text("V1.2 • Build 3",style=MaterialTheme.typography.labelSmall) }},
+    Scaffold(topBar={TopAppBar(title={Column { Text("Storage Analyzer",fontWeight=FontWeight.Bold); Text("V1.3 • Build 4",style=MaterialTheme.typography.labelSmall) }},
         actions={IconButton(onClick={root?.let{start(it)}},enabled=root!=null && !busy && !deleting){Icon(Icons.Default.Refresh,tr("Rescan","إعادة الفحص"))}})},
         bottomBar={
             Column {
-                if(testAds) TestBanner()
+                if(testAds && page in 0..1 && !busy && !deleting) TestBanner()
                 NavigationBar { navNames.forEachIndexed { i,label -> NavigationBarItem(selected=page==i,onClick={page=i},icon={Icon(navIcons[i],null)},label={Text(label,maxLines=1,style=MaterialTheme.typography.labelSmall)}) } }
             }
         }) { padding ->
@@ -207,7 +228,7 @@ private fun Home(arabic:Boolean,dark:Boolean,testAds:Boolean,tr:(String,String)-
             else AdvancedTools(files,selectedFiles,root,tr,{root?.let{start(it)}},{open(it)},{selection=it;filter="All";search="";extension="";days="";page=3})
         } } else LazyColumn(Modifier.fillMaxSize().padding(padding),contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
             if(message.isNotEmpty()) item { Card(Modifier.fillMaxWidth()){Row(Modifier.padding(12.dp),verticalAlignment=Alignment.CenterVertically){Text(message,Modifier.weight(1f));IconButton(onClick={message=""}){Icon(Icons.Default.Close,null)}}} }
-            if(busy) item { Card { Column(Modifier.fillMaxWidth().padding(16.dp)){Text(status);LinearProgressIndicator(Modifier.fillMaxWidth());TextButton(onClick={job?.cancel()}){Text(tr("Cancel scan","إيقاف الفحص"))}} } }
+            if(busy) item { Card { Column(Modifier.fillMaxWidth().padding(16.dp)){Text(status);val fraction=progress;if(fraction==null)LinearProgressIndicator(Modifier.fillMaxWidth())else LinearProgressIndicator(progress={fraction.coerceIn(0f,1f)},modifier=Modifier.fillMaxWidth());TextButton(onClick={job?.cancel()}){Text(tr("Cancel scan","إيقاف الفحص"))}} } }
             if(deleting) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
             when(page) {
                 0 -> {
@@ -226,8 +247,11 @@ private fun Home(arabic:Boolean,dark:Boolean,testAds:Boolean,tr:(String,String)-
                         }
                     }
                     item { Button(onClick={pick.launch(null)},enabled=!busy&&!deleting,modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.FolderOpen,null);Spacer(Modifier.width(8.dp));Text(tr("Choose folder & scan","اختيار مجلد وفحصه"))} }
+                    item { Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){OutlinedButton(onClick={manageRoots=true},enabled=!busy&&!deleting,modifier=Modifier.weight(1f)){Text(tr("Saved folders","المجلدات"))};OutlinedButton(onClick={config.roots.firstOrNull()?.let{start(Uri.parse(it),true)}},enabled=config.roots.isNotEmpty()&&!busy&&!deleting,modifier=Modifier.weight(1f)){Text(tr("Scan all saved","فحص الكل"))}} }
+                    item { OutlinedButton(onClick={mediaOverview=true},enabled=!busy&&!deleting,modifier=Modifier.fillMaxWidth()){Text(tr("Device media overview","تحليل وسائط الجهاز"))} }
+                    item { snapshots.firstOrNull()?.let{s->Text(tr("Last saved scan: ","آخر فحص محفوظ: ")+java.util.Date(s.time)+" • "+s.files+" • "+formatBytes(s.bytes),style=MaterialTheme.typography.bodySmall)} }
                     item { OutlinedButton(onClick={page=5},modifier=Modifier.fillMaxWidth(),enabled=!busy&&!deleting){Text(tr("Advanced tools • Media • Reports","الأدوات المتقدمة • الوسائط • التقارير"))} }
-                    item { Text(tr("Device totals above; results below cover only the chosen folder.","إجمالي الجهاز بالأعلى؛ النتائج تخص المجلد المختار فقط."),style=MaterialTheme.typography.bodySmall) }
+                    item { Text(tr("Device totals above; results below cover selected accessible folders only.","إجمالي الجهاز بالأعلى؛ النتائج تخص المجلدات المختارة المتاحة فقط."),style=MaterialTheme.typography.bodySmall) }
                     item { if(files.isNotEmpty()) CategoryRing(files,tr) }
                     item { Metric(tr("Scanned files","الملفات المفحوصة"),"${files.size}",Icons.Default.Folder) }
                     item { Metric(tr("Scanned size","الحجم المفحوص"),formatBytes(files.sumOf{it.bytes}),Icons.Default.Storage) }
@@ -274,6 +298,8 @@ private fun Home(arabic:Boolean,dark:Boolean,testAds:Boolean,tr:(String,String)-
                     item {Text(tr("Settings","الإعدادات"),style=MaterialTheme.typography.headlineSmall)}
                     item {Setting(tr("Arabic language","اللغة العربية"),arabic,onLanguage)}
                     item {Setting(tr("Dark mode","الوضع الليلي"),dark,onTheme)}
+                    item { EnhancedSettings(config,tr,store) }
+                    item { SnapshotHistory(snapshots,tr){scope.launch{ScanDatabase.get(ctx).snapshots().clear()}} }
                     item { Setting(tr("Daily storage reminder","تذكير يومي بالمساحة"),reminder){enabled->reminder=enabled;ctx.getSharedPreferences("settings",0).edit().putBoolean("reminder",enabled).apply();scheduleReminder(ctx,enabled);if(enabled&&android.os.Build.VERSION.SDK_INT>=33)notifyPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)} }
                     item {Setting(tr("AdMob test banner (development only)","إعلان AdMob تجريبي (للتطوير فقط)"),testAds,onAds)}
                     item {Text(tr("File scanning and hashing stay on your phone. Only selected folders can be accessed. No account is required. Test ads may use network/device data when enabled.","فحص الملفات يتم على هاتفك فقط. الوصول للمجلدات المختارة فقط. لا يلزم حساب. الإعلانات التجريبية قد تستخدم بيانات الشبكة والجهاز عند تفعيلها."))}
@@ -282,7 +308,7 @@ private fun Home(arabic:Boolean,dark:Boolean,testAds:Boolean,tr:(String,String)-
                     item { TextButton(onClick={page=5}){Text(tr("Advanced tools","الأدوات المتقدمة"))} }
                     item { TextButton(onClick={try{ctx.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("market://details?id="+ctx.packageName)))}catch(_:Exception){message=tr("Listing not published yet","لم يُنشر التطبيق بعد")}}){Text(tr("Rate app","تقييم التطبيق"))} }
                     item { TextButton(onClick={ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,"Storage Analyzer"),tr("Share app","مشاركة التطبيق")))}){Text(tr("Share app","مشاركة التطبيق"))} }
-                    item {Text("Storage Analyzer V1.2 Build 3",style=MaterialTheme.typography.labelLarge)}
+                    item {Text("Storage Analyzer V1.3 Build 4",style=MaterialTheme.typography.labelLarge)}
                 }
             }
             if(page in 1..3 && selection.isNotEmpty()) item {

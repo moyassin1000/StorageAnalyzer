@@ -34,18 +34,20 @@ fun formatBytes(n: Long): String {
     return if (i == 0) "${x.toLong()} B" else String.format(Locale.ROOT, "%.1f %s", x, units[i])
 }
 class Scanner(private val context: Context) {
-    suspend fun scan(root: Uri, progress: suspend (Int, String) -> Unit): ScanResult = withContext(Dispatchers.IO) {
-        val rootDoc = DocumentFile.fromTreeUri(context, root) ?: error("Folder unavailable")
-        require(rootDoc.isDirectory && rootDoc.canRead()) { "Folder access unavailable" }
+    suspend fun scan(root: Uri, progress: suspend (Int, String) -> Unit): ScanResult = scan(listOf(root),progress)
+    suspend fun scan(roots: List<Uri>, progress: suspend (Int, String) -> Unit): ScanResult = withContext(Dispatchers.IO) {
         val stack = ArrayDeque<Pair<DocumentFile,String>>()
-        stack.add(rootDoc to (rootDoc.name ?: "Folder"))
-        val visited = HashSet<Uri>()
+        var inaccessible=0
+        for(root in roots){val doc=runCatching{DocumentFile.fromTreeUri(context,root)?.takeIf{it.isDirectory&&it.canRead()}}.getOrNull();if(doc==null)inaccessible++ else stack.add(doc to (doc.name?:"Folder"))}
+        require(stack.isNotEmpty()){"No readable folders"}
+        val visited = HashSet<String>()
         val files = mutableListOf<StorageFile>()
-        var skipped = 0
+        var skipped = inaccessible
         while (stack.isNotEmpty()) {
             ensureActive()
             val (doc, path) = stack.removeLast()
-            if (!visited.add(doc.uri)) continue
+            val identity=runCatching{doc.uri.authority+":"+android.provider.DocumentsContract.getDocumentId(doc.uri)}.getOrDefault(doc.uri.toString())
+            if (!visited.add(identity)) continue
             try {
                 if (doc.isDirectory) {
                     doc.listFiles().forEach { stack.add(it to (path + "/" + (it.name ?: "File"))) }
@@ -58,6 +60,7 @@ class Scanner(private val context: Context) {
         val duplicates = mutableListOf<List<StorageFile>>()
         val candidates = files.filter { it.bytes > 0 }.groupBy { it.bytes }.values.filter { it.size > 1 }
         var checked = 0
+        val candidateCount=candidates.sumOf{it.size}
         for (group in candidates) {
             val hashes = mutableMapOf<String, MutableList<StorageFile>>()
             for (file in group) {
@@ -77,7 +80,7 @@ class Scanner(private val context: Context) {
                     hashes.getOrPut(key) { mutableListOf() }.add(file)
                 } catch (e: kotlinx.coroutines.CancellationException) { throw e }
                 catch (e: Exception) { skipped++ }
-                progress(++checked, "Checking duplicates")
+                progress(++checked, "Checking duplicates $checked/$candidateCount")
             }
             duplicates += hashes.values.filter { it.size > 1 }
         }

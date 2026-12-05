@@ -1,16 +1,10 @@
-# Storage Analyzer V1.2 Build 3
-Commercial-development preview, not production-ready. Native Android / Kotlin / Compose.
-- User-selected folders via SAF, storage totals, categories, size/search, SHA-256 duplicates.
-- Animated startup with layered icons, Arabic/English, dark/light.
-- Advanced review: perceptual dHash, low-resolution/dark/low-edge suggestions, folder and social-media path summaries.
-- Copy/move with digest verification, rename, create folder, ZIP creation/extraction with limits and traversal protection, sharing, favorites.
-- Local image conversion/compression and video resolution export through Media3. Original files kept. Actual size reduction is not guaranteed.
-- Media preview, visible launchable app statistics via optional Usage Access, application settings.
-- Private recoverable backups and explicit restore/purge. Backups use space and are lost on uninstall. Default permanent deletion still requires confirmation.
-- Local history, CSV/PDF summary, daily storage reminder; no background scan or mandatory login.
-- Grid thumbnails, side-by-side photo comparison, EXIF metadata, folder size map, additional search filters, daily/weekly/monthly local history summaries.
-- Read-only Billing catalogue and UMP privacy entry points; production purchases disabled.
-- Optional AdMob sample banner and test interstitial/rewarded/native; commercial IDs, production consent, billing products, signing and store review remain outstanding.
-- No MANAGE_EXTERNAL_STORAGE or QUERY_ALL_PACKAGES; results are limited to granted locations and visible apps. The system may forbid root and Download selection.
-- Build CI uses JDK 17, Gradle 8.13, SDK 36; debug APK and unsigned release AAB. Build and device validation required.
-- Not fully implemented: automatic whole-device scan, true area-proportional treemap, media bitrate control, system trash, persistent database via Room/DataStore, true background scan, all notification types, production consent configuration and verified purchase flow, store assets. Do not publish as final until tests pass.
+# Storage Analyzer V1.3 Build 4
+Development preview for Android 8+; target SDK 36.
+- Multi-folder SAF scan with duplicate detection across selected folders, identity deduplication, persisted grants and revocation.
+- Optional media overview (MediaStore read permissions) and Android system trash/restore on supported Android 11+ providers with system confirmation.
+- WorkManager background read-only scan of saved readable folders, configurable 6–168 hour interval, charging/battery constraints, seven-minute scan timeout. Background scans save summaries, not file lists. No automatic deletion.
+- Room scan snapshots (last 180), DataStore scan and appearance preferences, configurable low-storage/findings/completion notices, manual scan completion notice, themes/accent/reduced motion.
+- Existing local image review, compression, gallery, file manager, ZIP, private recoverable trash, reports, ads test controls and billing/consent preparation.
+- All-files access and unrestricted application visibility deliberately not requested. MediaStore access can be partial. No private app data or system-file analysis. Google Play media permission declaration/review may be required for distribution.
+- Development ads only. Real ad IDs, production consent gate, verified purchases, signing secrets, published privacy URL, Play review and on-device tests remain release gates.
+- Build produces debug APK and unsigned AAB. Run unit tests and verify on actual Android devices before commercial release. 
